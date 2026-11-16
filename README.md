@@ -1402,6 +1402,17 @@ After saving:
 - Auto-merges with the active Omarchy theme at `~/.local/state/omarchy/current/theme/colors.toml` (the older `~/.config/omarchy/current/theme/colors.toml` location is still read when that file is absent).
 - Per-color overrides: `--color-low`, `--color-mid`, `--color-high`, `--color-critical` (claudebar-compatible).
 
+## HOW-TO
+
+For setup, prerequisites and verification, start with [DEVELOPMENT.md](DEVELOPMENT.md)
+and [CONTRIBUTING.md](CONTRIBUTING.md). The [GNOME extension guide](gnome-extension/README.md)
+explains its provider overview, existing appearance controls and focused tests.
+
+## TODO
+
+The GNOME overview's remaining visual evidence and native Shell validation are
+listed in the [extension guide](gnome-extension/README.md#todo).
+
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for the release history. Each release also has its own page at <https://github.com/akitaonrails/ai-usagebar/releases> with the auto-generated install snippet and checksum.

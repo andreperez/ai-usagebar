@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Changed
+
+- **GNOME:** replace provider tabs with a scrollable overview of every enabled
+  provider, keeping up to two summary rows visible and full details in native
+  submenus. Preserve the open provider, provider focus and scroll position during
+  report refreshes, and keep Refresh now, Open TUI and Settings available below
+  the list even while loading or displaying an error.
+
 ## [1.52.1] — 2026-11-14
 
 ### Fixed

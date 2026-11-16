@@ -3,7 +3,7 @@
 A native GNOME top-panel indicator for [`ai-usagebar`](../README.md). It puts
 each chosen provider's **5-hour session** and **weekly** usage next to the
 clock/network. Its native click menu lists every provider enabled in
-`config.toml`, in native submenus with the windows and details the binary reports.
+`config.toml`, with always-visible summaries and expandable provider submenus.
 
 This is the GNOME counterpart to the project's Waybar widget: Waybar is
 Wayland-only (Sway/Hyprland) and can't dock into the GNOME top bar, so this
@@ -39,6 +39,36 @@ shows the last cached figures, then an error once those age out.
   the AUR — see the [main README](../README.md).
 - The top bar uses a monospace font to align its text bars. The menu uses
   native widgets and does not require a Nerd Font.
+
+## HOW-TO: verify and adjust the overview
+
+From the repository root in Bash, with Node.js 18+ and Make installed, run:
+
+```bash
+node --test gnome-extension/layout.test.mjs
+make desktop-test
+```
+
+The focused tests exercise menu construction, standalone actions, submenu
+restoration, focus and scroll retention, and regeneration countdowns with
+simulated Shell objects. They do not load GNOME widgets or validate rendering.
+The full contributor checks are documented in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+To adjust the presentation, edit `_overview()` and `_providerMenu()` in
+`extension.js`, and the `.aiub-providers` and `.aiub-overview` rules in
+`stylesheet.css`. The existing `summarize()` helper in `report-model.js` selects
+the preview rows; the backend report, provider registration and settings schema
+are unchanged. This view replaces provider tabs; it does not add a layout selector.
+The selected-provider header and report-age footer are no longer displayed.
+
+## TODO
+
+- Capture before/after screenshots against the tabbed menu with matching data,
+  theme and scale before proposing the visual change upstream.
+- Validate the native menu on the declared Shell versions, including keyboard
+  navigation, refresh with an open submenu, long provider lists, large text and
+  light/dark themes. Source contracts and metadata are not runtime evidence.
+  Use a disposable session rather than replacing the active extension for tests.
 
 ## Install (dev)
 
@@ -76,9 +106,9 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 | Binary path | auto | empty = `PATH` then `~/.cargo/bin` |
 | Panel area | `right` | `right` = next to network/clock; also `center`/`left` |
 | Panel index | 0 | order within the area (0 = leftmost) |
-| Provider summary | bars and values | Menu only. Choose values only to hide the metric bars. |
-| Show provider icons | on | Menu only. Controls the selected provider's symbolic mark; providers without an asset omit it. |
-| Compact spacing | off | Menu only. Reduces panel and metric spacing without hiding data. |
+| Provider summary | bars and values | Menu only. Choose values only to hide the summary bars; expanded metric bars remain visible. |
+| Show provider icons | on | Menu only. Controls icons beside provider summaries, with a generic fallback for providers without an asset. |
+| Compact spacing | off | Menu only. Reduces provider-row and summary spacing without hiding data. |
 
 ## How it renders
 
@@ -95,22 +125,23 @@ binary's default One Dark theme and `severity_for()` thresholds (≥90 red · �
 orange · ≥50 yellow · else green), so it matches the Waybar widget.
 
 The **click menu** runs `ai-usagebar usage --json` when opened and at the
-configured interval while it is open. It shows one provider at a time in a
-tabbed panel, preserving the selected tab while the Shell process remains
-running. Tabs follow report order and include named accounts and custom
-providers without frontend registration. A horizontally scrolling tab strip
-keeps large provider lists usable.
+configured interval while it is open. It lists every enabled provider in report
+order, including named accounts and custom providers without frontend
+registration. Up to two summary rows stay visible per provider, with a `+N more`
+hint when additional rows are available. Metrics take precedence over text-value
+rows in the summary; expandable submenus show the full details. The list scrolls
+vertically when needed and is limited to 60% of the monitor height.
 
-The selected tab shows the provider's plan, metric labels and values, bars,
+Each submenu shows the provider's plan, metric labels and values, bars,
 reset countdowns, text and blocks. The report supplies bar severity. Absent
 metrics stay absent; a balance keeps its formatted value, including a negative
-sign. Errors remain messages rather than becoming zero usage. The header has
-**Refresh now** and **Settings** buttons, and **Open TUI** remains below the
-panel. The footer records when the current report was received.
+sign. Errors remain messages rather than becoming zero usage. **Refresh now**,
+**Open TUI** and **Settings** remain standalone actions below the provider list,
+including when the report is empty or unavailable.
 
-**Menu appearance** controls bars, the selected provider icon, and spacing
+**Menu appearance** controls summary bars, provider icons, and spacing
 independently of the top bar. Changes apply immediately and preserve the
-selected tab. Bar fills reuse the existing severity colours;
+open submenu, provider focus and scroll position. Bar fills reuse the existing severity colours;
 backgrounds, text and selection follow the Shell theme. Provider artwork is
 reused from the Omarchy integration; see [sources and licences](icons/README.md).
 Assets are optional: a new provider works without adding an icon or editing a

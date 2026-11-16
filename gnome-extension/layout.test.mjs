@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import test from 'node:test';
 
 const source = readFileSync(new URL('./extension.js', import.meta.url), 'utf8');
 const helper = source.match(/\r?\nfunction verticalBox\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
@@ -54,19 +55,139 @@ assert.doesNotMatch(source, /this\._icon\.gicon\s*=/,
 assert.match(source, /this\._icon\.icon_name = 'application-x-executable-symbolic'/,
     'the no-mark fallback icon stays');
 
-// The tabbed menu supersedes provider submenus, but the three existing menu
-// appearance settings remain live upgrade-compatible controls.
+test('submenu restoration disables animation on GNOME 45-51', () => {
+    assert.ok(source.includes("import * as Config from 'resource:///org/gnome/shell/misc/config.js';"),
+        'submenu restoration must select the running Shell animation API');
+    const instant = source.match(/\r?\nfunction openSubmenuInstantly\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
+    assert.ok(instant, 'provider submenus need the Shell animation adapter');
+    for (const version of ['45', '46', '47', '48', '49', '50', '51.0', '51.1', '51.1-arch']) {
+        const modern = parseInt(version, 10) >= 51;
+        const menu = modern
+            ? {open({animate = true} = {}) { this.animates = animate; }}
+            : {open(animate) { this.animates = Boolean(animate); }};
+        // The other API's argument silently requests animation, not an error.
+        menu.open(modern ? false : {animate: false});
+        assert.equal(menu.animates, true);
+        runInNewContext(`${instant[0]}\nopenSubmenuInstantly(menu);`, {
+            Config: {PACKAGE_VERSION: version}, menu,
+        });
+        assert.equal(menu.animates, false, `${version} must restore without animation`);
+    }
+});
+
+test('provider overview keeps standalone actions before data loads', () => {
+    const build = source.match(/\n {4}_buildMenu\(\) \{\n[\s\S]*?\n {4}\}/);
+    assert.ok(build);
+    const Menu = runInNewContext(`(class { ${build[0]} })`, {
+        St: {
+            PolicyType: {NEVER: 0, AUTOMATIC: 1},
+            ScrollView: class { constructor(props) { Object.assign(this, props); } },
+        },
+        PopupMenu: {
+            PopupSeparatorMenuItem: class {},
+            PopupMenuSection: class { constructor() { this.box = {}; } },
+        },
+    });
+    const view = new Menu();
+    const actions = new Map();
+    const items = [];
+    const calls = [];
+    view.menu = {
+        addMenuItem: item => items.push(item),
+        addAction: (name, callback) => actions.set(name, callback),
+    };
+    view._refresh = () => calls.push('panel');
+    view._refreshReport = () => calls.push('report');
+    view._openTui = () => calls.push('tui');
+    view._openPrefs = () => calls.push('settings');
+    view._paintReport = report => assert.equal(report, null);
+    view._buildMenu();
+    assert.equal(items[1], view._providers);
+    assert.equal(view._providers.actor.child, view._providers.box);
+    assert.equal(view._providers.actor._delegate, view._providers);
+    assert.equal(view._providers.actor.hscrollbar_policy, 0);
+    assert.equal(view._providers.actor.vscrollbar_policy, 1);
+    assert.deepEqual([...actions.keys()], ['Refresh now', 'Open TUI', 'Settings']);
+    for (const action of actions.values())
+        action();
+    assert.deepEqual(calls, ['panel', 'report', 'tui', 'settings']);
+});
+
+test('report refresh preserves provider order, open submenu, focus and scroll', () => {
+    const paint = source.match(/\n {4}_paintReport\(report\) \{\n[\s\S]*?\n {4}\}/);
+    assert.ok(paint);
+    const instant = source.match(/\r?\nfunction openSubmenuInstantly\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
+    assert.ok(instant);
+    const focus = {};
+    const View = runInNewContext(`${instant[0]}\n(class { ${paint[0]} })`, {
+        Config: {PACKAGE_VERSION: '51.1'},
+        global: {stage: {get_key_focus: () => focus}},
+        Main: {layoutManager: {findMonitorForActor: () => ({height: 1000})}},
+    });
+    const view = new View();
+    const oldItem = {active: true, menu: {isOpen: true, actor: {contains: () => true}}};
+    view._providerItems = new Map([['claude', oldItem]]);
+    const adjustment = {value: 45};
+    let rows = [];
+    const messages = [];
+    view._providers = {
+        box: {vadjustment: adjustment}, actor: {},
+        removeAll() { rows = []; adjustment.value = 0; },
+        addMenuItem: item => rows.push(item),
+    };
+    view._colors = () => ({});
+    view._message = (_menu, text) => messages.push(text);
+    view._providerMenu = entry => ({
+        id: entry.id,
+        menu: {
+            isOpen: false, actor: {contains: () => false},
+            open({animate}) { this.isOpen = true; this.animates = animate; },
+        },
+        grab_key_focus() { this.focused = true; },
+    });
+    view._paintReport({ok: true, entries: [{id: 'codex'}, {id: 'claude'}, {id: 'gemini'}]});
+    assert.deepEqual(rows.map(row => row.id), ['codex', 'claude', 'gemini']);
+    assert.equal(oldItem.active, false);
+    assert.equal(view._providerItems.get('claude').menu.isOpen, true);
+    assert.equal(view._providerItems.get('claude').menu.animates, false);
+    assert.equal(view._providerItems.get('claude').focused, true);
+    assert.equal(adjustment.value, 45);
+    assert.equal(view._providers.actor.style, 'max-height: 600px;');
+    view._paintReport({ok: true, entries: [{id: 'codex'}]});
+    assert.deepEqual([...view._providerItems.keys()], ['codex']);
+    assert.equal(view._providerItems.get('codex').menu.isOpen, false);
+    view._paintReport({ok: true, entries: []});
+    assert.equal(messages.pop(), 'No providers enabled');
+    view._paintReport({ok: false, error: 'invalid report'});
+    assert.equal(messages.pop(), 'invalid report');
+});
+
+test('provider metrics retain upstream regeneration countdowns', () => {
+    const metric = source.match(/\n {4}_metricRow\(row, colors\) \{\n[\s\S]*?\n {4}\}/);
+    assert.ok(metric);
+    const View = runInNewContext(`(class { ${metric[0]} })`, {
+        verticalBox: () => ({children: [], add_child(child) { this.children.push(child); }}),
+        wrappedLabel: text => text,
+        barWidget: () => ({}),
+        DETAIL_BAR_W: 280,
+    });
+    const view = new View();
+    const row = {label: 'Weekly credits', valueText: '30%', percent: 30,
+        severity: 'low', reset: '3h 4m', regen: '2%', detail: ''};
+    assert.equal(view._metricRow(row, {}).children[2], 'Regenerates 2% in 3h 4m');
+    assert.equal(view._metricRow({...row, regen: ''}, {}).children[2], 'Resets in 3h 4m');
+    assert.equal(view._metricRow({...row, reset: 'now'}, {}).children[2], 'Resets now');
+    assert.equal(view._metricRow({...row, reset: ''}, {}).children.length, 2);
+});
+
+// The provider overview keeps the existing appearance settings live.
 for (const key of ['menu-summary-style', 'menu-show-icons', 'menu-compact']) {
     assert.match(source, new RegExp(`get_(?:string|boolean)\\('${key}'\\)`),
-        `${key} must still affect the tabbed menu`);
+        `${key} must still affect the provider menu`);
     assert.match(source, new RegExp(`'${key}'`),
         `${key} must trigger an immediate redraw`);
 }
-assert.match(source, /entries\.find\(e => e\.id === this\._tab\) \|\| entries\[0\]/,
-    'the selected provider tab must survive report redraws and fall back safely');
 
 const prefsSource = readFileSync(new URL('./prefs.js', import.meta.url), 'utf8');
 assert.match(prefsSource, /vendorList = \[[^\]]*'supergrok'/s,
     'SuperGrok must be available in the top-bar provider switches');
-
-console.log('GNOME layout compatibility tests passed');
