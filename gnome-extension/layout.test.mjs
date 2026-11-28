@@ -162,22 +162,45 @@ test('report refresh preserves provider order, open submenu, focus and scroll', 
     assert.equal(messages.pop(), 'invalid report');
 });
 
-test('provider metrics retain upstream regeneration countdowns', () => {
+test('provider details retain upstream countdowns and trends', () => {
     const metric = source.match(/\n {4}_metricRow\(row, colors\) \{\n[\s\S]*?\n {4}\}/);
     assert.ok(metric);
+    const box = props => ({...props, children: [], add_child(child) { this.children.push(child); }});
+    const paints = [];
     const View = runInNewContext(`(class { ${metric[0]} })`, {
-        verticalBox: () => ({children: [], add_child(child) { this.children.push(child); }}),
+        verticalBox: box,
         wrappedLabel: text => text,
         barWidget: () => ({}),
         DETAIL_BAR_W: 280,
+        drawSpark: (area, points) => paints.push([area, points]),
+        St: {
+            BoxLayout: class { constructor(props) { Object.assign(this, box(props)); } },
+            Label: class { constructor(props) { Object.assign(this, props); } },
+            DrawingArea: class {
+                constructor(props) { Object.assign(this, props); }
+                connect(signal, callback) { assert.equal(signal, 'repaint'); this.repaint = callback; }
+            },
+        },
     });
     const view = new View();
     const row = {label: 'Weekly credits', valueText: '30%', percent: 30,
-        severity: 'low', reset: '3h 4m', regen: '2%', detail: ''};
+        severity: 'low', reset: '3h 4m', regen: '2%', detail: '', sparkPoints: [], projected: null};
     assert.equal(view._metricRow(row, {}).children[2], 'Regenerates 2% in 3h 4m');
     assert.equal(view._metricRow({...row, regen: ''}, {}).children[2], 'Resets in 3h 4m');
     assert.equal(view._metricRow({...row, reset: 'now'}, {}).children[2], 'Resets now');
     assert.equal(view._metricRow({...row, reset: ''}, {}).children.length, 2);
+
+    const points = [10, 20, 30];
+    const trend = view._metricRow({...row, sparkPoints: points, projected: 110},
+        {critical: '#e06c75'}).children[3];
+    assert.equal(trend.style_class, 'aiub-trend');
+    const [label, spark, projection] = trend.children;
+    assert.equal(label.text, 'trend');
+    assert.equal(spark.style_class, 'aiub-spark');
+    spark.repaint();
+    assert.deepEqual(paints, [[spark, points]]);
+    assert.equal(projection.text, 'on pace for 110%');
+    assert.equal(projection.style, 'color: #e06c75;');
 });
 
 // The provider overview keeps the existing appearance settings live.

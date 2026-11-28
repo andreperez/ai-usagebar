@@ -265,6 +265,24 @@ func testParserBalances() {
     assertEqual(lyc?.creditBalance, "$7.77", "lyceum balance via lyceum_balance")
     assertEqual(lyc?.hasUsageWindows, false, "lyceum suppresses 5h/7d windows")
 
+    let martllm = snapshot(FORMAT, vendor: "martllm",
+                           fields: fields(through: 69, set: [69: "$12.05"]))
+    assertEqual(martllm?.creditBalance, "$12.05", "MartLLM balance via ull_balance")
+    assertEqual(martllm?.hasUsageWindows, false, "MartLLM has no quota windows")
+    assertEqual(martllm?.amountTag, "cr", "MartLLM remains a credit balance")
+
+    let fireworks = snapshot(FORMAT, vendor: "fireworks",
+                             fields: fields(through: 71, set: [71: "$18.50"]))
+    assertEqual(fireworks?.creditBalance, "$18.50", "Fireworks cost via fw_monthly_cost")
+    assertEqual(fireworks?.amountTag, "MTD", "Fireworks does not claim a balance")
+    assertEqual(fireworks?.amountLabel, "Month-to-date cost (UTC)", "Fireworks cost label")
+    assertEqual(fireworks?.hasUsageWindows, false, "Fireworks does not claim quota windows")
+
+    let explabs = snapshot(FORMAT, vendor: "explabs",
+                           fields: fields(through: 70, set: [70: "-$2.00"]))
+    assertEqual(explabs?.creditBalance, "-$2.00", "Experiential Labs mirrors its wallet")
+    assertEqual(explabs?.hasUsageWindows, false, "Experiential Labs mirrors wallet only")
+
     // DeepInfra: balance at 53 (appended after lyceum_balance, keeping indices stable).
     let dif = snapshot(FORMAT, vendor: "deepinfra",
                        fields: fields(through: 53, set: [53: "$15.50"]))
@@ -768,8 +786,11 @@ func testKimiMonthlyMirror() {
         (0...max).map { set[$0] ?? "" }
     }
     let tokens = FORMAT.components(separatedBy: ";;")
-    assertEqual(Array(tokens.suffix(2)), ["{kimi_monthly_pct}", "{kimi_monthly_reset}"],
-                "Kimi fields are appended to FORMAT")
+    assertEqual(Array(tokens[67...68]), ["{kimi_monthly_pct}", "{kimi_monthly_reset}"],
+                "Kimi fields retain their FORMAT indices")
+    assertEqual(tokens[69], "{ull_balance}", "MartLLM balance is appended to FORMAT")
+    assertEqual(tokens[70], "{explabs_balance}", "Experiential Labs balance is appended to FORMAT")
+    assertEqual(tokens[71], "{fw_monthly_cost}", "Fireworks cost is appended to FORMAT")
     assertEqual(tokens[65], "{synthetic_pct}", "existing Synthetic percentage index is unchanged")
     assertEqual(tokens[66], "{synthetic_reset}", "existing Synthetic reset index is unchanged")
 

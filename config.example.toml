@@ -42,6 +42,19 @@
 # Presentation of vendor tab navigation: sidebar (vertical box) | navbar (top strip) | none (hidden).
 # Default sidebar (falls back to navbar on narrow terminals).
 # vendor_box = "sidebar"
+# Colour a provider's name when its official status page flags one of its
+# components (Claude, Anthropic API, Codex, Cursor, GitHub Copilot). The check
+# is one unauthenticated GET per status page every 5 minutes; false turns it
+# off, and no status page is contacted. Default true.
+# provider_status = true
+# Accounts to turn off one by one, by the id `ai-usagebar usage --json` gives
+# each entry: "<vendor>" for a default account, "<vendor>@<label>" for a named
+# one, "custom:<group>@<account>" for a grouped [[custom]] source. A listed
+# account is left out of the TUI and the report and is not fetched; its config
+# block, credentials and cache stay untouched. An id that matches no account
+# does nothing. The TUI Settings overlay edits this list (Accounts section).
+# For a provider with only its default account, use its own `enabled` switch.
+# hidden_accounts = ["openai@personal", "custom:example@work"]
 
 # Custom providers: any HTTP endpoint that answers a GET with a JSON document,
 # authenticated with a static token. One [[custom]] table per provider; each
@@ -57,6 +70,8 @@
 # short_name = "myt"             # exactly 3 lowercase letters; unique across all vendors
 # brand = "deepseek"             # optional built-in slug for supported UIs;
 #                                # unset keeps the short_name tag
+# group = "gemini"               # optional service group slug (set together with `account`)
+# account = "personal"           # groups entries sharing `group` into account tabs (`custom:<group>@<account>`)
 # enabled = true
 # url = "https://api.example.com/v1/usage"  # https:// unless allow_http; no user:pass@
 # allow_http = false             # permit http:// (localhost / LAN only)
@@ -85,9 +100,47 @@
 # Muse Code subscription quota is now a native provider: see [muse-code]
 # below and docs/muse-code.md. Legacy custom counters may retain id = "muse"
 # and short_name = "mus"; the native provider uses "muse-code" / "msc".
+#
+# Recipe: accounts signed in inside WSL, shown by the Windows tray. The Linux
+# ai-usagebar inside WSL shares selected quota figures on loopback, keyed by
+# entry ID, group, window length and label; windows/README.md ("Accounts signed in inside
+# WSL") has that half and the limits. One [[custom]] per account; entries
+# that share `group` and `name` become account tabs:
+# [[custom]]
+# id = "wsl-codex-work"
+# name = "Codex (WSL)"
+# short_name = "wcw"             # unique per entry, inside a group too
+# brand = "openai"
+# group = "wsl-codex"
+# account = "work"
+# enabled = true
+# url = "http://localhost:8765/usage.json"
+# allow_http = true              # loopback only
+# api_key_env = ""
+# api_key = "local"              # [[custom]] needs one; a static file server ignores it
+# plan_path = "/entries/openai@work/plan"
+# cache_ttl_secs = 120
+# [[custom.metrics]]
+# label = "Codex 5h"
+# percent = "/entries/openai@work/metrics/ungrouped/18000/Codex 5h/percent"
+# resets_at = "/entries/openai@work/metrics/ungrouped/18000/Codex 5h/reset_at"
+# window_secs = 18000
+# [[custom.metrics]]
+# label = "Codex weekly"
+# percent = "/entries/openai@work/metrics/ungrouped/604800/Codex weekly/percent"
+# resets_at = "/entries/openai@work/metrics/ungrouped/604800/Codex weekly/reset_at"
+# window_secs = 604800
+# [[custom.texts]]
+# label = "Stale in WSL"
+# value = "/entries/openai@work/stale"
+# [[custom.texts]]
+# label = "Published"
+# value = "/published_at"
 
-# Windows/macOS tray. The macOS menu bar also writes its options here from the
-# popover Settings → Menu Bar.
+# Windows/macOS tray, and the opt-in Linux tray (`--features linux-tray`). The
+# macOS menu bar also writes its options here from the popover Settings → Menu Bar.
+# The Linux tray reads refresh_minutes; it has no global shortcut and no
+# self-update yet.
 # [tray]
 # Global shortcut that opens and closes the popover from any window.
 # Ctrl / Alt / Win plus a key; Shift may be added. Omit for none. On macOS the
@@ -97,6 +150,18 @@
 # How often the tray re-reads every provider: 1, 5, 10, 15, 30 or 60 minutes; the panel's
 # Refresh button is always immediate.
 # refresh_minutes = 5
+# Windows/macOS popover width in logical points, for the active style. Omit it and
+# each style keeps its own width: Classic 300 on Windows and 320 on macOS,
+# Native 390. A set value is held to three quarters and three times that width,
+# and to the screen. Settings → Appearance → Popover Width writes it and applies at
+# once; its reset arrow removes the key. A hand edit applies on the next start.
+# width = 350
+# Linux tray on Hyprland: absolute path of the `hyprctl` used to place the
+# popover, including the cursor read at a click. Default "/usr/bin/hyprctl"
+# when absent; `~` is expanded. It is never searched on PATH: a missing file
+# leaves the popover where the compositor puts it, and an empty or relative
+# value makes the config invalid on Linux (the tray then runs on defaults).
+# hyprctl_binary = "/usr/bin/hyprctl"
 # New releases: auto (download, verify and restart unattended) | notify
 # (banner with an Install button; default) | off (no background checks).
 # updates = "notify"
@@ -166,6 +231,14 @@ enabled = true
 # above — otherwise you get an extra tab for the ambient ~/.claude / Keychain
 # login. Default true; ignored when there are no named accounts.
 # show_default_account = false
+# Name the default (unnamed) Claude account so its tab and report row read
+# `Claude · home` the way a named account's does (TUI and `usage --json`
+# `display_name`, read by GNOME, KDE, Omarchy and the tray popovers; plain
+# `usage` keeps the machine `name` and the macOS menu bar does not apply it).
+# Display only: credentials, cache, ids and `--account` selection are unchanged.
+# One line, no control characters, and not equal to an [[anthropic.accounts]]
+# label. Unset or blank keeps `Claude`.
+# default_label = "home"
 # Where the Claude *Desktop app*'s saved accounts live, for `account switch`.
 # Defaults to the store claude-acc creates (https://github.com/ohmaseclaro/claude-acc);
 # unrelated to accounts_dir above, which is the `claude` CLI's own accounts.
@@ -729,6 +802,25 @@ enabled = false
 enabled = false
 api_key_env = "DEEPRELAY_API_KEY"   # checked first; if set + non-empty, used
 # api_key = "deeprelay_live_..."     # fallback; chmod 600 the file if you use it
+
+[martllm]
+# Prepaid USD balance from https://api.martllm.com/v1/balance.
+enabled = false
+api_key_env = "MARTLLM_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[explabs]
+# Wallet and reported daily plan usage from Experiential Labs' credits API.
+enabled = false
+api_key_env = "EXPLABS_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[fireworks]
+# Rated USD cost for the current UTC month, not a quota or wallet balance.
+enabled = false
+# account_id = "my-account"  # account ID from the Fireworks console
+api_key_env = "FIREWORKS_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
 
 [mistral]
 # Disabled by default — enable once you've set a key. Reads the monthly API

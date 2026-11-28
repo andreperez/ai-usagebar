@@ -19,12 +19,15 @@ use crate::deepinfra;
 use crate::deeprelay;
 use crate::deepseek;
 use crate::error::{AppError, Result};
+use crate::explabs;
+use crate::fireworks;
 use crate::grok;
 use crate::grokbot;
 use crate::kilo;
 use crate::kimi;
 use crate::kiro;
 use crate::lyceum;
+use crate::martllm;
 use crate::minimax;
 use crate::mistral;
 use crate::modelstudio;
@@ -179,6 +182,9 @@ async fn build_output(cli: &Cli) -> Result<WaybarOutput> {
         Vendor::Ollama => ollama_output(cli, &config).await,
         Vendor::OrcaRouter => orcarouter_output(cli, &config).await,
         Vendor::Lyceum => lyceum_output(cli, &config).await,
+        Vendor::ExperientialLabs => explabs_output(cli, &config).await,
+        Vendor::MartLlm => martllm_output(cli, &config).await,
+        Vendor::Fireworks => fireworks_output(cli, &config).await,
         Vendor::ModelStudio => modelstudio_output(cli, &config).await,
         Vendor::Devin => devin_output(cli, &config).await,
         Vendor::Droid => droid_output(cli, &config).await,
@@ -379,7 +385,7 @@ async fn commandcode_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> 
     ))
 }
 
-/// Ollama Cloud: Bearer key against `ollama.com/api/usage`. The local
+/// Ollama Cloud: Bearer key against `ollama.com/api/balance`. The local
 /// `ollama` daemon at 127.0.0.1:11434 has no quota route and is never
 /// contacted; the Ed25519 key the CLI keeps in `~/.ollama/id_ed25519` is a
 /// registry credential, not a quota one, and is never read.
@@ -841,6 +847,76 @@ async fn lyceum_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
     Ok(lyceum::vendor::render(
         &vendor_outcome,
         &snapshot,
+        &theme_from_cli(cli),
+        &RenderOpts::from_cli(cli),
+        Utc::now(),
+    ))
+}
+
+async fn explabs_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
+    let (api_key, cache) = api_key_target(cli, config, VendorId::ExperientialLabs)?;
+    let client = http_client()?;
+    let outcome = match fetch_api_keyed(
+        explabs::fetch_snapshot(&client, &api_key, &cache, DEFAULT_TTL),
+        &api_key,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if error.is_transient() => {
+            return Ok(WaybarOutput::loading(cli.icon.as_deref()));
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(explabs::render(
+        &outcome,
+        &theme_from_cli(cli),
+        &RenderOpts::from_cli(cli),
+        Utc::now(),
+    ))
+}
+
+async fn martllm_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
+    let (api_key, cache) = api_key_target(cli, config, VendorId::MartLlm)?;
+    let client = http_client()?;
+    let outcome = match fetch_api_keyed(
+        martllm::fetch_snapshot(&client, &api_key, &cache, DEFAULT_TTL),
+        &api_key,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if error.is_transient() => {
+            return Ok(WaybarOutput::loading(cli.icon.as_deref()));
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(martllm::render(
+        &outcome,
+        &theme_from_cli(cli),
+        &RenderOpts::from_cli(cli),
+        Utc::now(),
+    ))
+}
+
+async fn fireworks_output(cli: &Cli, config: &Config) -> Result<WaybarOutput> {
+    let (key, cache) = api_key_target(cli, config, VendorId::Fireworks)?;
+    let account = config.fireworks.account_id.as_deref().unwrap_or_default();
+    let client = http_client()?;
+    let outcome = match fetch_api_keyed(
+        fireworks::fetch_snapshot(&client, &key, account, &cache, DEFAULT_TTL),
+        &key,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) if error.is_transient() => {
+            return Ok(WaybarOutput::loading(cli.icon.as_deref()));
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(fireworks::render(
+        &outcome,
         &theme_from_cli(cli),
         &RenderOpts::from_cli(cli),
         Utc::now(),

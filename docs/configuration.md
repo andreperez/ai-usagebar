@@ -36,7 +36,7 @@ you make while the check is running.
 #                         # | zai | openrouter | deepseek | deepinfra | kimi | kilo | novita
 #                         # | moonshot | grok | supergrok | grokbot | antigravity | cursor
 #                         # | minimax | kiro | nous | opencode-go | commandcode
-#                         # | orcarouter | modelstudio | lyceum | devin | cline | muse-code | droid
+#                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin | cline | muse-code | droid
 #                         # | synthetic | mistral
 # Which vendors the Overview lists, in this order. The TUI tab bar leads with
 # the same list; enabled vendors left off it follow in the canonical order.
@@ -45,6 +45,23 @@ you make while the check is running.
 # `usage --json` includes `overview_vendors` only when this is set, so a
 # frontend can order cards without reading this file.
 # overview_vendors = ["anthropic", "openai", "supergrok"]
+# Colour a provider's name when its official status page flags one of its
+# components. false contacts no status page. Default true; see
+# vendor-endpoints.md, "Service status".
+# provider_status = true
+# Accounts turned off one by one, by `usage --json` entry id. A listed account
+# is not shown and not fetched; see "Turning one account off" below.
+# hidden_accounts = ["openai@personal", "custom:example@work"]
+
+[tray]
+# The opt-in Linux tray (`--features linux-tray`) places the popover on
+# Hyprland through `hyprctl`, including the cursor read at a click. This is
+# that executable's absolute path; `~` is expanded, and it is never searched
+# on PATH. With no key it is `/usr/bin/hyprctl`, as before. A path that does
+# not exist simply leaves placement to the compositor; an empty or relative
+# value is refused at load on Linux, and the tray falls back to
+# its defaults (the reason goes to its stderr).
+# hyprctl_binary = "/usr/bin/hyprctl"
 
 [context]
 enabled = false           # opt in, then press c in ai-usagebar-tui
@@ -180,14 +197,32 @@ api_key_env = "LYCEUM_API_KEY"
 # api_key_env = "LYCEUM_WORK_API_KEY"
 # api_key = "..."
 
+[martllm]
+enabled = true              # disabled by default; enable after setting a key
+api_key_env = "MARTLLM_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+
+[fireworks]
+enabled = true              # disabled by default
+account_id = "my-account"    # explicit account ID from the Fireworks console
+api_key_env = "FIREWORKS_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+# Rated USD cost so far in the current UTC month. Not an available balance.
+
 [orcarouter]
 enabled = true             # disabled by default; enable once you add an API key
 api_key_env = "ORCAROUTER_API_KEY"
 # api_key = "sk-orca-..."  # used if ORCAROUTER_API_KEY is unset; chmod 600 the file!
 
+[explabs]
+enabled = false            # opt in with an Experiential Labs API key
+api_key_env = "EXPLABS_API_KEY"
+# api_key = "..."          # inline fallback; chmod 600 the file if used
+# Shows the wallet and daily Free core tokens or paid included credits when reported.
+
 [ollama]
 # Disabled by default; enable after minting a key at
-# https://ollama.com/settings/keys (Bearer for https://ollama.com/api/usage).
+# https://ollama.com/settings/keys (Bearer for https://ollama.com/api/balance).
 enabled = true
 api_key_env = "OLLAMA_API_KEY"
 # api_key = "..."          # used if OLLAMA_API_KEY is unset; chmod 600 the file!
@@ -385,6 +420,69 @@ DeepSeek, DeepInfra, Kilo, Novita, Moonshot, Grok, MiniMax, OrcaRouter, and Lyce
 `[[<vendor>.accounts]]` array and `show_default_account` switch — see the
 [API-key account guide](api-key-accounts.md).
 
+### Turning one account off
+
+`[ui] hidden_accounts` turns individual accounts off without touching the rest
+of their configuration:
+
+```toml
+[ui]
+hidden_accounts = ["openai@personal", "custom:example@work"]
+```
+
+Each item is the `id` of an entry in `ai-usagebar usage --json`: `<vendor>` for
+a provider's default account, `<vendor>@<label>` for a named or discovered
+account (`[[<vendor>.accounts]]`, `[anthropic] accounts_dir`, a Claude Desktop
+profile), `custom:<group>@<account>` for a grouped `[[custom]]` source,
+`custom:<id>` for an ungrouped one, and `antigravity@<id>` for an Antigravity
+status-line session (a report entry only: the TUI has a single Antigravity
+tab, which `antigravity` hides). Run `usage --json` before hiding anything to
+read the ids.
+
+A listed account:
+
+- is left out of the TUI, `ai-usagebar usage`, `usage --json`, and every
+  frontend that reads the report: the macOS and Windows tray popovers, GNOME,
+  KDE, Omarchy, Linux Mint and the MCP server. No new JSON field is involved;
+  the entry is simply absent.
+- is not fetched. It is dropped before the report or the TUI asks any provider
+  for anything, so it costs no usage request, no status-page lookup and no
+  token refresh.
+- keeps its config block, credentials and cache. Remove the id and the account
+  is back, with nothing to set up again.
+
+The TUI Settings overlay (`s`) edits the list: its **Accounts** section has one
+on/off row for each named account, for the default account of a provider that
+has named ones, and for anything the list already names. A provider with only
+its default account has no row there; turn it off with its own `enabled`
+switch. A save that toggles no account row leaves the list exactly as you
+wrote it, and a toggle keeps the other ids on their lines, comments included.
+
+Details worth knowing:
+
+- The list is literal. Hiding every account of a provider leaves the provider
+  enabled with no entry at all; a default account suppressed by
+  `show_default_account = false` does not come back to fill the gap. With
+  every account of every provider hidden, `usage` and `usage --json` fail
+  with `every enabled account is listed in [ui] hidden_accounts`, and the TUI
+  opens on a line that points at Settings.
+- An id that matches no account does nothing, so a list can keep the id of an
+  account whose provider is off for now.
+- The bar widget is a direct request and still answers for a listed account:
+  `ai-usagebar --vendor <vendor> [--account <label>]`, which a Waybar module
+  and the GNOME top-bar text run, the same way a direct `--vendor` call still
+  uses the default key under `show_default_account = false`. Point the module
+  at another account, or remove it, to stop that request.
+- The MCP `get_usage` tool reads the report, so a listed account is absent
+  from it. Asked for a provider or account that is entirely hidden, it returns
+  an error that names the key instead of a reading.
+- The tray's **Add key** check still reaches a provider whose account is
+  listed, because it verifies the key that was just typed.
+- The tray popovers read the config on each refresh, so a change made in the
+  TUI appears there at the next one. They have no control for this list yet.
+- The standalone macOS menu bar (`macos/`) builds its own account lists and
+  fetches each entry directly; it does not apply this list yet.
+
 ### Notifications
 
 `[notifications]` controls the quota-threshold desktop alerts. They are on by
@@ -486,9 +584,9 @@ credits still usable on the bar — the Portal's total usable credits, falling
 back to top-up credits and then to subscription credits — and leaves the
 consumed percentage in the meter, the severity colour and the detail line.
 
-The Omarchy panel, the KDE plasmoid and the tray popover (Windows and macOS)
-read the metric's own `headline` field out of `usage --json` rather than
-guessing from the row's label. In the popover, `"amount"` puts the money figure
+The Omarchy panel, the KDE plasmoid and the tray popover (Windows, macOS and
+the opt-in Linux tray) read the metric's own `headline` field out of
+`usage --json` rather than guessing from the row's label. In the popover, `"amount"` puts the money figure
 under the meter and moves the percentage and the detail line to its hover text;
 `"percent"` keeps the popover's used/left toggle. Waybar and GNOME build their
 bar text from the per-vendor formats, so `headline` does not reach them.
@@ -538,6 +636,30 @@ Create the second login with `CODEX_HOME=~/.codex-work codex login` and point
 `codex_auth_path` at the file it writes. Select it with `--account work`; each
 account caches separately under `~/.cache/ai-usagebar/openai/<label>`. The
 singular `codex_auth_path` remains the default account and needs no migration.
+
+ai-usagebar never searches for Codex logins. `[openai]` alone reads one file —
+`codex_auth_path`, or `.codex/auth.json` in the home directory of the user
+running ai-usagebar — and does not consult the `CODEX_HOME` environment
+variable, so a detected Codex provider can still be missing logins: each
+additional `CODEX_HOME` needs its own entry. With Windows and WSL on one
+machine, each side has its own home. A Windows monitor does not see a login
+made inside WSL, and a `\\wsl.localhost\...` path is not a dependable way
+around that: the file can be readable while the fetch fails, because the mount
+may not support the lock every fetch takes beside the credential file (see
+[Credentials on WSL UNC paths](windows-build.md#credentials-on-wsl-unc-paths)).
+Declare each login in the configuration of the ai-usagebar that runs on the
+same side:
+
+```toml
+# One entry per additional CODEX_HOME on this side (Windows or WSL).
+[[openai.accounts]]
+label = "personal"
+codex_auth_path = "~/.codex-personal/auth.json"
+
+[[openai.accounts]]
+label = "client"
+codex_auth_path = "~/.codex-client/auth.json"
+```
 
 For more than one GitHub Copilot plan — a personal and a work account, say —
 add `[[copilot.accounts]]`. ai-usagebar stores no token of its own here: `gh`

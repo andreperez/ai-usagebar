@@ -64,6 +64,23 @@ test:
 	$(MAKE) plugin-test
 	$(MAKE) mint-test
 	$(MAKE) macos-package-test
+	$(MAKE) wsl-recipe-test
+
+.PHONY: wsl-recipe-test
+wsl-recipe-test:
+	python3 scripts/test-wsl-recipe.py
+
+# The provider status mark matches status-page components by exact name, so a
+# renamed component stops marking its provider without any error. This asks the
+# live pages (no credentials) and fails naming what is gone; a page that does
+# not answer 200 is reported and skipped, so offline it passes having checked
+# nothing. `--nocapture` is what makes that visible: without it a passing run
+# prints neither the pages it checked nor the ones it skipped. It is
+# `#[ignore]`d for plain `cargo test`, which must stay offline: the AUR
+# package runs it.
+.PHONY: status-pages-test
+status-pages-test:
+	cargo test --test live status_page_components_live -- --ignored --nocapture
 
 .PHONY: macos-package-test
 macos-package-test:
@@ -101,6 +118,7 @@ desktop-test:
 	node gnome-extension/report-model.test.mjs
 	node gnome-extension/prefs.test.mjs
 	node gnome-extension/terminal.test.mjs
+	node gnome-extension-legacy/legacy-parity.test.mjs
 	node kde-plasmoid/plasmoid-logic.test.mjs
 	node windows/popover/popover.test.mjs
 

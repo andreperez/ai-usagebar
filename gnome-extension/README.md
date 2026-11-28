@@ -28,12 +28,26 @@ and Claude & GPT OSS), each carrying its own 5-hour and weekly window. The menu
 shows the report's `Session` and `Weekly` headings with one row per pool, and
 the **top bar** draws one segment per pool per window — see [Two-pool vendors](#two-pool-vendors).
 Quota comes from whichever Antigravity product is running locally (the app, the
-IDE, or an interactive `agy` session); with all of them closed the extension
-shows the last cached figures, then an error once those age out.
+IDE, or an interactive `agy` session). When no local server is found, or a
+running `agy` cannot be queried, the binary falls back to the Google session
+Antigravity saved at sign-in: it asks `agy -p "/quota"` first when `agy` is
+installed, keeps `agy`'s last reading (marked stale) when `agy` does not
+answer, and asks the Cloud Code API only when there is no `agy` reading to
+keep. A product that is running but signed out reports its own sign-in error
+instead. For other failures, the extension can show the last cached figures
+until they age out.
+
+The click menu can also list one Antigravity entry per account, from the
+[`agy` status-line integration](../README.md#multiple-antigravity-cli-accounts-macos-and-linux).
+Each of those entries is refreshed only by a local product or by `agy` signed
+in as that account; quota is never taken from the Cloud Code API on that path
+(only the plan name may be looked up there), and the status-line snapshot
+stands when neither answers.
 
 ## Requirements
 
-- GNOME Shell **45–51** (ESM extensions).
+- GNOME Shell **45–51** (ESM extensions). For GNOME Shell 42–44 use the
+  [legacy frontend](../gnome-extension-legacy/README.md).
 - The `ai-usagebar` binary on `PATH` (or `~/.cargo/bin`, or set an explicit
   path in preferences). Install it with `cargo install ai-usagebar` or from
   the AUR — see the [main README](../README.md).
@@ -50,7 +64,7 @@ make desktop-test
 ```
 
 The focused tests exercise menu construction, standalone actions, submenu
-restoration, focus and scroll retention, and regeneration countdowns with
+restoration, focus and scroll retention, countdowns and trends with
 simulated Shell objects. They do not load GNOME widgets or validate rendering.
 The full contributor checks are documented in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
@@ -157,6 +171,12 @@ and followed by `↓` (more than 10 points under), `→` (within 10 under), or
 `↑` (ahead). Menu fills use the report's severity; countdowns use the absolute
 reset time. The panel's final `__aiub_end__` literal receives any stale suffix
 so that the preceding elapsed field remains numeric.
+
+For a fresh, active quota with an exact window length, expanded details can show
+`on pace for X%`. The trend line appears after three recent samples.
+The extension requests `usage --json --trend` only when refreshing an open
+menu; it does not poll for history while closed. Older binaries still show
+the normal report menu.
 
 Both subprocesses are spawned **asynchronously** (`Gio.Subprocess` +
 `communicate_utf8_async`) so it never blocks the shell, and all timers /
