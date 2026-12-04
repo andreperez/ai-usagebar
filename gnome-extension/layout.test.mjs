@@ -2,16 +2,22 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import test from 'node:test';
+import {compactRows} from './metric-context.js';
+import {parseReport, summarize} from './report-model.js';
+import {selectEntries} from './widget-model.js';
 
-const source = readFileSync(new URL('./extension.js', import.meta.url), 'utf8');
-const helper = source.match(/\r?\nfunction verticalBox\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
+const read = name => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+const source = read('extension.js');
+const viewSource = read('entry-view.js');
+const helper = viewSource.match(/\r?\nexport function verticalBox\([^)]*\) \{\r?\n[\s\S]*?\r?\n\}\r?\n/);
 assert.ok(helper, 'vertical layouts must handle both Shell property names');
-assert.doesNotMatch(source.replace(helper[0], ''), /\b(?:orientation|vertical)\s*:/);
+for (const other of [source, viewSource.replace(helper[0], ''), read('desktop-widget.js')])
+    assert.doesNotMatch(other, /\b(?:orientation|vertical)\s*:/);
 
 // Execute the actual helper against each API shape. Unsupported properties
 // throw, as GJS does, and the caller's layout properties must survive.
 for (const modern of [false, true]) {
-    const result = runInNewContext(`${helper[0]}\nverticalBox({x_expand: true});`, {
+    const result = runInNewContext(`${helper[0].replace('export ', '')}\nverticalBox({x_expand: true});`, {
         HAS_ORIENTATION: modern,
         Clutter: {Orientation: {VERTICAL: 1}},
         St: {BoxLayout: class {
@@ -187,47 +193,6 @@ test('report refresh preserves provider order, open submenu, focus and scroll', 
     assert.equal(messages.pop(), 'invalid report');
 });
 
-test('provider details retain upstream countdowns and trends', () => {
-    const metric = source.match(/\n {4}_metricRow\(row, colors\) \{\n[\s\S]*?\n {4}\}/);
-    assert.ok(metric);
-    const box = props => ({...props, children: [], add_child(child) { this.children.push(child); }});
-    const paints = [];
-    const View = runInNewContext(`(class { ${metric[0]} })`, {
-        verticalBox: box,
-        wrappedLabel: text => text,
-        barWidget: () => ({}),
-        DETAIL_BAR_W: 280,
-        drawSpark: (area, points) => paints.push([area, points]),
-        St: {
-            BoxLayout: class { constructor(props) { Object.assign(this, box(props)); } },
-            Label: class { constructor(props) { Object.assign(this, props); } },
-            DrawingArea: class {
-                constructor(props) { Object.assign(this, props); }
-                connect(signal, callback) { assert.equal(signal, 'repaint'); this.repaint = callback; }
-            },
-        },
-    });
-    const view = new View();
-    const row = {label: 'Weekly credits', valueText: '30%', percent: 30,
-        severity: 'low', reset: '3h 4m', regen: '2%', detail: '', sparkPoints: [], projected: null};
-    assert.equal(view._metricRow(row, {}).children[2], 'Regenerates 2% in 3h 4m');
-    assert.equal(view._metricRow({...row, regen: ''}, {}).children[2], 'Resets in 3h 4m');
-    assert.equal(view._metricRow({...row, reset: 'now'}, {}).children[2], 'Resets now');
-    assert.equal(view._metricRow({...row, reset: ''}, {}).children.length, 2);
-
-    const points = [10, 20, 30];
-    const trend = view._metricRow({...row, sparkPoints: points, projected: 110},
-        {critical: '#e06c75'}).children[3];
-    assert.equal(trend.style_class, 'aiub-trend');
-    const [label, spark, projection] = trend.children;
-    assert.equal(label.text, 'trend');
-    assert.equal(spark.style_class, 'aiub-spark');
-    spark.repaint();
-    assert.deepEqual(paints, [[spark, points]]);
-    assert.equal(projection.text, 'on pace for 110%');
-    assert.equal(projection.style, 'color: #e06c75;');
-});
-
 // The provider overview keeps the existing appearance settings live.
 for (const key of ['menu-summary-style', 'menu-show-icons', 'menu-compact']) {
     assert.match(source, new RegExp(`get_(?:string|boolean)\\('${key}'\\)`),
@@ -235,6 +200,159 @@ for (const key of ['menu-summary-style', 'menu-show-icons', 'menu-compact']) {
     assert.match(source, new RegExp(`'${key}'`),
         `${key} must trigger an immediate redraw`);
 }
+
+// Run the actual menu and desktop paint paths with inert St actors.
+class Widget {
+    children = [];
+    clutter_text = {};
+    constructor(props) { Object.assign(this, props); }
+    add_child(child) { this.children.push(child); }
+    get_children() { return this.children; }
+    remove_child(child) { this.children.splice(this.children.indexOf(child), 1); }
+    insert_child_at_index(child, index) { this.children.splice(index, 0, child); }
+    has_style_class_name(name) { return this.style_class?.split(/\s+/).includes(name); }
+    add_style_class_name(name) { this.style_class = `${this.style_class ?? ''} ${name}`.trim(); }
+    destroy_all_children() { this.children.length = 0; }
+    set_style_class_name(name) { this.style_class = name; }
+    connect(signal, handler) { this[signal] = handler; }
+}
+// A native submenu item: its own actor holds the icon slot when icons are on,
+// the label and the expander; a flyout menu receives the details.
+class SubmenuItem extends Widget {
+    constructor(title, icons) {
+        super({label: new Widget({text: title}), menu: new Widget(), actor: new Widget()});
+        this.icon = new Widget();
+        this.menu.addMenuItem = item => this.menu.children.push(item);
+        if (icons)
+            this.actor.children.push(this.icon);
+        this.actor.children.push(this.label, new Widget({style_class: 'popup-menu-item-expander'}));
+    }
+    get_children() { return this.actor.children; }
+    remove_child(child) { this.actor.children.splice(this.actor.children.indexOf(child), 1); }
+    insert_child_at_index(child, index) { this.actor.children.splice(index, 0, child); }
+    add_style_class_name(name) { this.actor.add_style_class_name(name); }
+    has_style_class_name(name) { return this.actor.has_style_class_name(name); }
+}
+// A menu section is its own box: items are added as actors.
+class Section extends Widget {
+    constructor() {
+        super({vadjustment: {value: 0}});
+        this.box = this;
+        this.actor = this;
+    }
+    addMenuItem(item) { this.children.push(item.actor ?? item); }
+    removeAll() { this.children.length = 0; }
+}
+const noImports = source => source.replace(/^import [\s\S]*?;\n/gm, '').replace(/^export (?:default )?/gm, '');
+const runtime = {
+    GObject: {Object: {find_property: () => ({})}, registerClass: value => value},
+    St: {BoxLayout: Widget, Label: Widget, Button: Widget, Icon: Widget, ScrollView: Widget,
+        Widget, PolicyType: {}},
+    Clutter: {ActorAlign: {}, Orientation: {}},
+    Pango: {WrapMode: {}, EllipsizeMode: {}},
+    PanelMenu: {Button: class {}},
+    PopupMenu: {PopupMenuSection: Section, PopupSubMenuMenuItem: SubmenuItem,
+        PopupSeparatorMenuItem: Widget},
+    Extension: class {},
+    Config: {PACKAGE_VERSION: '51.1'},
+    global: {stage: {get_key_focus: () => null}},
+    Main: {layoutManager: {primaryMonitor: {height: 1000}, findMonitorForActor: () => null}},
+    compactRows,
+    selectEntries,
+    summarize,
+    Date: {now: () => 120000},
+};
+const [Menu, Desktop] = runInNewContext(
+    [viewSource, source, read('desktop-widget.js')].map(noImports).join('\n') +
+        '\n[Indicator, DesktopWidget];', runtime);
+const report = parseReport(JSON.stringify({entries: [
+    {id: 'custom:example@work', display_name: 'Work', plan: 'Pro', stale: true,
+        sections: [{type: 'metric', label: 'Quota', percent: 42},
+            {type: 'block', label: 'Breakdown', body: ['Example details']}]},
+    {id: 'custom:example@home', display_name: 'Home', stale: 'true', sections: []},
+    {id: 'custom:example@lab', display_name: 'Lab', error: 'No API key', sections: []},
+]}));
+const texts = actor => [actor.text, ...actor.children.flatMap(texts)].filter(Boolean);
+
+// The menu lists every provider with its summary; details sit in the submenu.
+test('provider menu shows summaries inline and shared details in the submenu', () => {
+    const view = Object.assign(Object.create(Menu.prototype), {
+        _settings: {get_boolean: key => key === 'menu-compact', get_string: () => 'bars'},
+        _markIcon: () => null,
+        _colors: () => ({low: '#98c379'}),
+        _panelError: '',
+        _providerItems: new Map(),
+        _providers: new Section(),
+        get_stage: () => ({}),
+    });
+    view._paintReport(report);
+    const items = [...view._providerItems.values()];
+    assert.deepEqual(items.map(item => item.label.text),
+        ['Work · Pro · Cached', 'Home', 'Lab · Error']);
+    assert.ok(items.every(item => item.has_style_class_name('aiub-provider')
+        && item.has_style_class_name('aiub-compact')), 'compact spacing applies to provider rows');
+    const [work, home, lab] = items;
+    assert.deepEqual(texts(work.actor).slice(0, 3), ['Work · Pro · Cached', 'Quota', '42%'],
+        'the summary stays visible beside the provider title');
+    assert.equal(texts(work.actor).includes('Example details'), false, 'blocks stay in the submenu');
+    assert.match(work.accessible_name, /^Work · Pro · Cached\. Quota: 42%/);
+    const details = texts(work.menu);
+    assert.ok(details.includes('USAGE & BALANCE') && details.includes('Example details'),
+        'the submenu reuses the shared provider rendering');
+    assert.equal(work.menu.children[0].actor.children[0].style_class, 'aiub-details');
+    assert.deepEqual(texts(home.actor).slice(0, 2), ['Home', 'No usage data reported']);
+    assert.ok(texts(lab.menu).includes('No API key'), 'the error message sits in the submenu');
+    assert.match(lab.accessible_name, /^Lab · Error$/);
+});
+
+// Report states replace the list but keep the section available.
+test('report states replace the provider list without dropping the panel error', () => {
+    const view = Object.assign(Object.create(Menu.prototype), {
+        _panelError: 'Could not refresh',
+        _settings: {get_boolean: () => false, get_string: () => 'values'},
+        _markIcon: () => null,
+        _colors: () => ({}),
+        _providerItems: new Map(),
+        _providers: new Section(),
+        get_stage: () => null,
+    });
+    const listed = () => texts(view._providers.actor);
+    view._paintReport(report);
+    assert.deepEqual(listed().slice(0, 1), ['Top bar: Could not refresh']);
+    view._paintReport(null);
+    assert.deepEqual(listed(), ['Top bar: Could not refresh', 'Loading…']);
+    view._paintReport({ok: false, error: 'Report failed', entries: []});
+    assert.deepEqual(listed(), ['Top bar: Could not refresh', 'Report failed']);
+    view._panelError = '';
+    view._paintReport({ok: true, entries: []});
+    assert.deepEqual(listed(), ['No providers enabled']);
+    assert.equal(view._providers.actor.style, 'max-height: 600px;');
+});
+
+test('desktop widget keeps provider tabs, header and hidden details', () => {
+    const view = Object.assign(Object.create(Desktop.prototype), {
+        _card: new Widget(),
+        _settings: {get_boolean: key => key === 'menu-compact', get_string: () => ''},
+        _queuePosition: () => {},
+        _tab: 'custom:example@work',
+        _reportAt: 120000,
+    });
+    const panel = view._card;
+    const paint = value => { view._report = value; view._paint(); };
+    const header = () => panel.children.find(child => child.style_class === 'aiub-header');
+    const select = id => { view._tab = id; paint(report); };
+    paint(report);
+    assert.match(panel.style_class, /\baiub-compact\b/);
+    assert.deepEqual(texts(header()), ['Work', 'PRO', 'Cached', '42%']);
+    assert.equal(texts(panel).includes('Example details'), false, 'desktop details stay hidden');
+    select('custom:example@home');
+    assert.deepEqual(texts(header()), ['Home']);
+    select('custom:example@lab');
+    assert.deepEqual(texts(header()), ['Lab']);
+    assert.ok(texts(panel).includes('No API key'));
+    paint({ok: false, error: 'Report failed', entries: []});
+    assert.deepEqual(texts(panel), ['Report failed']);
+});
 
 const prefsSource = readFileSync(new URL('./prefs.js', import.meta.url), 'utf8');
 assert.match(prefsSource, /vendorList = \[[^\]]*'supergrok'/s,

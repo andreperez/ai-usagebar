@@ -405,13 +405,13 @@ impl App {
     pub fn new(tabs_meta: Vec<TabId>) -> Self {
         // Production: resolve the palette from the environment (Omarchy theme
         // if present, else One Dark).
-        Self::with_theme(tabs_meta, Theme::default().merged_with_omarchy())
+        Self::with_theme(tabs_meta, crate::tui::style::active_theme())
     }
 
     /// Like [`App::new`] but with an explicit theme. Lets tests build an `App`
     /// without reading the real Omarchy theme file
     /// (`~/.local/state/omarchy/current/theme/colors.toml`) — `new` resolves
-    /// that path and the `$HOME` env var via `merged_with_omarchy`, which is
+    /// that path and the `$HOME` env var via `active_theme`, which is
     /// not hermetic. Production code uses `new`/`new_with_primary`.
     pub fn with_theme(tabs_meta: Vec<TabId>, theme: Theme) -> Self {
         let n = tabs_meta.len();
@@ -516,19 +516,10 @@ impl App {
         let Some(index) = self.tabs_meta.iter().position(|current| current == tab) else {
             return false;
         };
-        let was_refreshing = self.refreshing_tabs.remove(tab);
-        // If revalidation fails after a successful snapshot, preserve the
-        // useful data but make the failure explicit. Initial failures still
-        // become the normal Error state because there is no data to preserve.
-        if was_refreshing
-            && let TabState::Ready(ready) = &mut self.tabs[index]
-            && let TabState::Error { message, .. } = state
-        {
-            ready.stale = true;
-            ready.last_error = Some((0, message));
-        } else {
-            self.tabs[index] = state;
-        }
+        self.refreshing_tabs.remove(tab);
+        // The provider decides whether cached usage can still be displayed.
+        // It returns a stale Ready state when fallback is allowed.
+        self.tabs[index] = state;
         true
     }
 
@@ -1116,19 +1107,20 @@ async fn build_outcome(
         }
         VendorId::Antigravity => {
             // No API key: the local Antigravity server is the source, and the
-            // saved Google session stands in while nothing is running.
+            // saved Google session is only used directly if explicitly enabled.
             let cache = crate::cache::Cache::for_vendor("antigravity")?;
             let oauth = crate::antigravity::cloud::OauthClient::from_config(
                 config.antigravity.oauth_client_id.as_deref(),
                 config.antigravity.oauth_client_secret.as_deref(),
             );
-            let outcome = crate::antigravity::fetch_snapshot(
+            let outcome = crate::antigravity::fetch::fetch_snapshot_with_policy(
                 client,
                 &cache,
                 ttl,
                 oauth.as_ref(),
                 config.antigravity.agy_binary.as_deref(),
                 config.antigravity.ide_language_server,
+                config.antigravity.oauth_fallback,
             )
             .await?;
             Ok(outcome.into())
@@ -2146,29 +2138,42 @@ mod tests {
     }
 
     #[test]
-    fn failed_revalidation_preserves_snapshot_with_visible_warning() {
+    fn completed_refresh_error_replaces_the_snapshot_but_in_flight_keeps_it() {
         let tab = TabId::vendor(VendorId::Openrouter);
         let fetched_at = Utc.with_ymd_and_hms(2026, 5, 23, 12, 0, 0).unwrap();
         let mut app = App::with_theme(vec![tab.clone()], Theme::default());
         app.tabs[0] = ready_at(fetched_at);
 
         assert!(app.begin_refresh(&tab));
-        assert!(app.apply_refresh(app.tab_generation, &tab, TabState::error("refresh failed"),));
+        assert!(matches!(&app.tabs[0], TabState::Ready(ready)
+            if ready.fetched_at == Some(fetched_at)));
+
+        let failed = TabState::error_with_plan("refresh failed", Some("Pro".into()));
+        assert!(app.apply_refresh(app.tab_generation, &tab, failed));
         assert!(!app.is_refreshing(&tab));
-        match &app.tabs[0] {
-            TabState::Ready(ready) => {
-                assert_eq!(ready.fetched_at, Some(fetched_at));
-                assert!(ready.stale);
-                assert_eq!(ready.last_error, Some((0, "refresh failed".into())));
-            }
-            other => panic!("last successful snapshot was lost: {other:?}"),
-        }
-        let sections = crate::tui::panels::sections_for(&app.tabs[0], Utc::now(), 5);
-        assert!(sections.iter().any(|section| matches!(
-            section,
-            crate::tui::panels::Section::Text { label, value }
-                if label == "Warning" && value == "refresh failed"
-        )));
+        assert!(matches!(&app.tabs[0], TabState::Error { message, plan }
+            if message == "refresh failed" && plan.as_deref() == Some("Pro")));
+    }
+
+    #[test]
+    fn backend_approved_stale_snapshot_still_replaces_in_flight_state() {
+        let tab = TabId::vendor(VendorId::Openrouter);
+        let earlier = Utc.with_ymd_and_hms(2026, 5, 23, 12, 0, 0).unwrap();
+        let cached = Utc.with_ymd_and_hms(2026, 5, 23, 12, 1, 0).unwrap();
+        let mut app = App::with_theme(vec![tab.clone()], Theme::default());
+        app.tabs[0] = ready_at(earlier);
+        assert!(app.begin_refresh(&tab));
+
+        let TabState::Ready(mut ready) = ready_at(cached) else {
+            unreachable!();
+        };
+        ready.stale = true;
+        ready.last_error = Some((401, crate::error::AUTH_FAILURE_MESSAGE.into()));
+        assert!(app.apply_refresh(app.tab_generation, &tab, TabState::Ready(ready)));
+        assert!(!app.is_refreshing(&tab));
+        assert!(matches!(&app.tabs[0], TabState::Ready(ready)
+            if ready.stale && ready.fetched_at == Some(cached)
+                && ready.last_error.as_ref().map(|(status, _)| *status) == Some(401)));
     }
 
     #[test]

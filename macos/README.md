@@ -7,6 +7,9 @@ own look — on macOS, one provider at a time behind tabs of logos and values,
 over AppKit glass). Both draw the same provider card: metrics, reset times,
 pace notes, the reset popover, the row menu and account switching.
 
+**Settings → Appearance → Theme** applies to both styles. **System** follows
+macOS appearance changes; **Light** and **Dark** keep the selected appearance.
+
 Install **AI Usage.app** in `/Applications` from the macOS release archive; see
 [INSTALL.md](INSTALL.md) for release and source-build instructions. Its stable
 bundle identity lets menu-bar managers recognize the app, including Hidden Bar
@@ -104,6 +107,11 @@ usable window do not show a goal.
 A legacy Swift `NSMenu` (`ai-usagebar-menubar.swift`) remains in this folder
 for the old dropdown. Prefer the tray.
 
+Run its logic tests with `./macos/run-tests.sh`. The compiled harness runs
+with a fresh temporary Foundation home and a minimal environment, so a local
+`config.toml` cannot change its account-selection expectations. Compilation
+still inherits the caller's SDK and toolchain settings.
+
 > **Installing?** Follow the step-by-step in **[INSTALL.md](INSTALL.md)**.
 
 ## Vendor scope
@@ -151,8 +159,7 @@ time. When none is found, or a running `agy` cannot be queried, it falls back
 to the Google session Antigravity saved at sign-in (the login Keychain, or the
 `agy` CLI's token file): it asks `agy -p "/quota"` first when `agy` is
 installed, keeps `agy`'s last reading (marked stale) when `agy` does not
-answer, and asks the Cloud Code API only when there is no `agy` reading to
-keep.
+answer. Direct Cloud Code requests are disabled by default.
 
 ## Requirements
 
@@ -309,7 +316,9 @@ Entries from `[[openai.accounts]]` appear as “Codex · label” in the provide
 submenu, Preferences, Overview, and the vendor-cycle shortcut. Each is fetched
 with `--vendor openai --account <label>`; Rust resolves its `codex_auth_path`
 and keeps its cache separate. Named accounts do not require a default Codex
-login. Disabling `[openai]` hides all its accounts.
+login. Set `[openai] show_default_account = false` to hide the default
+(unnamed) Codex entry once every login is named. Disabling `[openai]` hides
+all its accounts.
 
 Setting `[ui] overview_vendors = ["openai"]` includes all configured Codex
 accounts. Each Overview checkbox still controls that account's visibility.

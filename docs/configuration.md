@@ -1,9 +1,17 @@
 # Configuration reference
 
-The config file is `~/.config/ai-usagebar/config.toml`. All fields are optional.
-Claude, Codex, Z.AI, and OpenRouter are enabled by default; other providers are
-opt-in. The commented example shows the defaults and provider-specific
-settings.
+The config file is `$XDG_CONFIG_HOME/ai-usagebar/config.toml` on Linux
+(`~/.config/ai-usagebar/config.toml` when `XDG_CONFIG_HOME` is unset) and
+`~/Library/Application Support/ai-usagebar/config.toml` on macOS. If that file
+does not exist, an existing `~/.config/ai-usagebar/config.toml` is read
+instead; it is never moved. On Windows, use
+`%APPDATA%\ai-usagebar\config\config.toml`. All fields are optional.
+Claude, Codex, Z.AI, and
+OpenRouter are enabled by default; other providers are opt-in. The commented
+example shows the defaults and provider-specific settings.
+
+For Antigravity credentials and supported integrations, see
+[Google's Antigravity FAQ](https://antigravity.google/docs/faq).
 
 Muse Code subscription quotas use the official CLI's existing file-based
 OAuth login. Enable `[muse-code] enabled = true`, optionally with a
@@ -293,7 +301,7 @@ enabled = false            # opt in after signing in with Antigravity
 # language server supplies quota over its loopback RPC. When that source is
 # unavailable — including `agy` sessions whose CSRF token is not published —
 # ai-usagebar asks `agy -p "/quota"` when `agy` is installed (at most every two
-# minutes), and otherwise uses the saved Google session and the Cloud Code API.
+# minutes). Otherwise the last usable reading is shown as stale.
 # By default `agy` is discovered on `PATH` and in `~/.local/bin`. Set
 # `agy_binary = "~/.local/bin/agy"` to pin the exact executable.
 # The session is read-only from either the OS keyring or the CLI file:
@@ -310,6 +318,15 @@ enabled = false            # opt in after signing in with Antigravity
 # sign-in is managed separately — a signed-out IDE answers 401/403, which
 # outranks and masks a working `agy` session (#405). No effect on Windows,
 # where the IDE's server cannot be told apart from the 2.0 app's on disk.
+#
+# oauth_fallback = true opts in to the direct Google Cloud Code OAuth fallback
+# (default: false). By default, only local/official sources are used (status
+# line, loopback `language_server` RPC, and `agy -p "/quota"`): ai-usagebar
+# never sends OAuth requests to `cloudcode-pa.googleapis.com` (including plan
+# lookups) or refreshes Google OAuth tokens. When no local source answers, the
+# last cached reading is kept stale if available.
+# Leave the fallback disabled unless your agreement with Google expressly
+# permits third-party use of its saved OAuth credentials.
 
 [cursor]
 enabled = true             # disabled by default; enable once you've signed in to Cursor
@@ -618,6 +635,12 @@ command `gh auth token`. ai-usagebar never parses GitHub CLI configuration or
 credential stores and never writes the OAuth token to its config or cache.
 The helper runs asynchronously with a five-second deadline, so a slow or
 wedged OS credential store cannot freeze the TUI.
+
+If `gh` can't be found on `PATH` on macOS, ai-usagebar also checks
+`/opt/homebrew/bin/gh` and `/usr/local/bin/gh`, preferring the prefix for the
+app's architecture. This lets the tray find Homebrew without a shell's
+environment. Set `[copilot] gh_binary` to a full path to use only that
+executable, including when Homebrew is installed in a custom location.
 
 `GITHUB_COPILOT_TOKEN` is an optional explicit environment override. It takes
 precedence over `gh auth token`, which can be useful for a managed runtime that

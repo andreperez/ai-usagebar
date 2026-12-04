@@ -1462,8 +1462,8 @@ impl Default for OpenAiConfig {
 #[serde(default)]
 pub struct CopilotConfig {
     pub enabled: bool,
-    /// Path to the official GitHub CLI. Unset looks `gh` up on `PATH`, which
-    /// is how `gh` is normally installed; set it to pin the executable.
+    /// Path to the official GitHub CLI. Unset tries `PATH`, then standard
+    /// Homebrew locations on macOS. Set it to pin one executable.
     pub gh_binary: Option<PathBuf>,
     /// Extra Copilot accounts beyond whichever one `gh` has active, each
     /// selected with `--account <label>` (issue #378). Empty by default, so an
@@ -2497,6 +2497,13 @@ pub struct AntigravityConfig {
     /// managed separately: a signed-out IDE language server answers 401/403,
     /// which outranks and masks a working `agy` session (#405).
     pub ide_language_server: bool,
+    /// Fall back to Google's Cloud Code API using the saved OAuth session
+    /// (default false). Disabled by default so ai-usagebar only uses
+    /// local/official sources (status line, loopback `language_server` RPC,
+    /// and `agy -p "/quota"`), never sending direct requests to
+    /// `cloudcode-pa.googleapis.com` or refreshing Google OAuth tokens unless
+    /// explicitly opted in.
+    pub oauth_fallback: bool,
 }
 
 impl Default for AntigravityConfig {
@@ -2507,6 +2514,7 @@ impl Default for AntigravityConfig {
             oauth_client_id: None,
             oauth_client_secret: None,
             ide_language_server: true,
+            oauth_fallback: false,
         }
     }
 }
@@ -4366,6 +4374,26 @@ ide_language_server = false
         )
         .unwrap();
         assert!(!opted_out.antigravity.ide_language_server);
+    }
+
+    #[test]
+    fn antigravity_oauth_fallback_defaults_to_disabled() {
+        assert!(!Config::default().antigravity.oauth_fallback);
+        let bare: Config = toml::from_str(
+            "[antigravity]
+enabled = true
+",
+        )
+        .unwrap();
+        assert!(!bare.antigravity.oauth_fallback);
+        let opted_in: Config = toml::from_str(
+            "[antigravity]
+enabled = true
+oauth_fallback = true
+",
+        )
+        .unwrap();
+        assert!(opted_in.antigravity.oauth_fallback);
     }
 
     #[test]

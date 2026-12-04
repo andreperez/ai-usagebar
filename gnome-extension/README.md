@@ -32,16 +32,15 @@ IDE, or an interactive `agy` session). When no local server is found, or a
 running `agy` cannot be queried, the binary falls back to the Google session
 Antigravity saved at sign-in: it asks `agy -p "/quota"` first when `agy` is
 installed, keeps `agy`'s last reading (marked stale) when `agy` does not
-answer, and asks the Cloud Code API only when there is no `agy` reading to
-keep. A product that is running but signed out reports its own sign-in error
+answer. Direct Cloud Code requests are disabled by default. A product that
+is running but signed out reports its own sign-in error
 instead. For other failures, the extension can show the last cached figures
 until they age out.
 
 The click menu can also list one Antigravity entry per account, from the
 [`agy` status-line integration](../README.md#multiple-antigravity-cli-accounts-macos-and-linux).
 Each of those entries is refreshed only by a local product or by `agy` signed
-in as that account; quota is never taken from the Cloud Code API on that path
-(only the plan name may be looked up there), and the status-line snapshot
+in as that account; that path never contacts Cloud Code, and the status-line snapshot
 stands when neither answers.
 
 ## Requirements
@@ -121,9 +120,31 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 | Binary path | auto | empty = `PATH` then `~/.cargo/bin` |
 | Panel area | `right` | `right` = next to network/clock; also `center`/`left` |
 | Panel index | 0 | order within the area (0 = leftmost) |
-| Provider summary | bars and values | Menu only. Choose values only to hide the summary bars; expanded metric bars remain visible. |
-| Show provider icons | on | Menu only. Controls icons beside provider summaries, with a generic fallback for providers without an asset. |
-| Compact spacing | off | Menu only. Reduces provider-row and summary spacing without hiding data. |
+| Show desktop widget | off | usage card on the desktop; see [Desktop widget](#desktop-widget) |
+| Providers (widget) | all | comma-separated report ids, e.g. `anthropic,openai`; drawn in this order |
+| Show details (widget) | off | credits and other non-quota rows |
+| Corner | top right | corner of the primary monitor's work area |
+| Horizontal / vertical margin | 32 | distance from that corner, bounded by the monitor's work area |
+| Provider summary | bars and values | Menu and widget. In the menu, choose values only to hide the summary bars; expanded metric bars remain visible. |
+| Show provider icons | on | Menu and widget. In the menu, controls icons beside provider summaries, with a generic fallback for providers without an asset. |
+| Compact spacing | off | Menu and widget. In the menu, reduces provider-row and summary spacing without hiding data. |
+
+## Desktop widget
+
+Optional and off by default: switch on **Show desktop widget** in preferences.
+It draws a card on the desktop of the primary monitor with one provider tab,
+a header with refresh and settings buttons, and the provider's metric rows, in
+a denser layout. It works with or without top-bar indicators.
+
+- It sits above the wallpaper and desktop-icon windows and below every other
+  window. Icons under the card cannot be clicked; move it to another corner.
+- Credits and other rows that are not quotas are hidden unless **Show details**
+  is on. Quota rows keep their window and group labels. Providers without
+  quota metrics still show their rows.
+- It runs `ai-usagebar usage --json` at the refresh interval, including while
+  windows cover it. It does not request `--trend`, so it adds no samples.
+- The card has its own dark background. Bar colours, icons, summary style
+  and compact spacing follow the menu settings.
 
 ## How it renders
 

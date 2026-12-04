@@ -76,11 +76,19 @@ jobs:
       - name: Test Linux Mint tray model
         run: make mint-test
 
+      - name: Test XFCE Generic Monitor adapter
+        run: make xfce-test
+
       - name: Test Linux Mint GTK and IPC regressions
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-gdkx11-3.0 gir1.2-xapp-1.0
           make mint-runtime-test
+
+      - name: Test KDE plasmoid translation packaging
+        run: |
+          sudo apt-get install -y gettext
+          make kde-i18n-test
 
       - name: Verify the opt-in Linux tray and WebKit bridge
         run: |

@@ -19,25 +19,15 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import {barMarkup, colorForDelta, colorForPct, disambiguateTags, field, FIELD, FORMAT, hasUsageWindows, integer,
-    isGrouped, MARKER, markerElapsed, paceGlyph, plainTextFromPango, selectPools,
+    isGrouped, markerElapsed, paceGlyph, plainTextFromPango, selectPools,
     splitFormatOutput} from './marker-logic.js';
 import {commandFailure, errorLine, parseReport, summarize, trendUnsupported} from './report-model.js';
 import {terminalCandidates} from './terminal.js';
+import {newJob, resolveBinary, runJob, stopJob} from './command.js';
+import {barWidget, entryBody, markLoader, readColors, verticalBox, wrappedLabel} from './entry-view.js';
+import {DesktopWidget} from './desktop-widget.js';
 
 const ROLE = 'ai-usagebar';
-
-// Newer shells gave St.BoxLayout an `orientation` property and deprecated
-// `vertical`. Shell 46 has only `vertical`, and GJS throws on a property the
-// class does not have, so a hardcoded `orientation` kept the extension from
-// loading there. Every vertical box goes through here; a contract test keeps
-// it that way.
-const HAS_ORIENTATION = !!GObject.Object.find_property.call(St.BoxLayout, 'orientation');
-
-function verticalBox(props) {
-    return new St.BoxLayout(HAS_ORIENTATION
-        ? {orientation: Clutter.Orientation.VERTICAL, ...props}
-        : {vertical: true, ...props});
-}
 
 // GNOME 51 replaced open(animation) with open({animate}). Neither form
 // means "no animation" on both, so pass what the running Shell expects.
@@ -48,103 +38,19 @@ function openSubmenuInstantly(menu) {
         menu.open(false);
 }
 
-function drawSpark(area, values) {
-    const cr = area.get_context();
-    const [width, height] = area.get_surface_size();
-    if (width <= 0 || height <= 0) {
-        cr.$dispose();
-        return;
-    }
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = max - min;
-    const x = index => 1 + (index / (values.length - 1)) * Math.max(0, width - 2);
-    const y = value => span === 0
-        ? height / 2
-        : height - 1 - ((value - min) / span) * (height - 2);
-    cr.setLineWidth(1.5);
-    cr.setSourceRGBA(0.545, 0.576, 0.631, 1);
-    cr.moveTo(x(0), y(values[0]));
-    for (let i = 1; i < values.length; i++)
-        cr.lineTo(x(i), y(values[i]));
-    cr.stroke();
-    cr.$dispose();
-}
-
-// Keep long errors, block lines and details inside the bounded menu width.
-function wrappedLabel(text, styleClass) {
-    const label = new St.Label({text, x_expand: true, style_class: styleClass});
-    label.clutter_text.line_wrap = true;
-    label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    return label;
-}
-
-// The detail bar fits inside the menu's bounded content width.
+// The detail bar fits inside the submenu's narrower content width.
 const DETAIL_BAR_W = 280;
-
-// A bar built from St widgets rather than █ cells: a track, a fill in the
-// severity color, and an optional pace marker at the elapsed share of the
-// window.
-function barWidget(percent, width, height, color, elapsed) {
-    const track = new St.Widget({
-        style_class: 'aiub-track',
-        width,
-        height,
-        y_align: Clutter.ActorAlign.CENTER,
-    });
-    if (percent > 0) {
-        track.add_child(new St.Widget({
-            width: Math.max(height, Math.round(width * percent / 100)),
-            height,
-            style: `background-color: ${color}; border-radius: ${height / 2}px;`,
-        }));
-    }
-    if (Number.isFinite(elapsed)) {
-        track.add_child(new St.Widget({
-            x: Math.min(width - 2, Math.max(0, Math.round(width * elapsed / 100) - 1)),
-            y: -3,
-            width: 2,
-            height: height + 6,
-            style: `background-color: ${MARKER}; border-radius: 1px;`,
-        }));
-    }
-    return track;
-}
 
 // Fixed accent colors (tags / dim text). Bar colors are user-configurable.
 const DIM = '#5c6370';
 const FG = '#abb2bf';
 const RED = '#e06c75';
-// FORMAT's final ignored literal sentinel receives a stale suffix, keeping the
-// preceding elapsed fields numeric. It and its field indexes live in marker-logic.
-const REFRESH_TIMEOUT_SECS = 60;
 
 function esc(s) {
     return String(s)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
-}
-
-// One subprocess slot: at most one run in flight, a request made meanwhile
-// remembered and run once it settles, and a superseded or timed-out run never
-// painted. See AiUsageBarIndicator._run.
-function newJob() {
-    return {busy: false, pending: false, token: 0, timeoutId: 0, cancellable: null, proc: null};
-}
-
-function resolveBinary(settings) {
-    const configured = settings.get_string('binary-path');
-    if (configured && GLib.file_test(configured, GLib.FileTest.IS_EXECUTABLE))
-        return configured;
-    const onPath = GLib.find_program_in_path('ai-usagebar');
-    if (onPath)
-        return onPath;
-    const cargo = `${GLib.get_home_dir()}/.cargo/bin/ai-usagebar`;
-    if (GLib.file_test(cargo, GLib.FileTest.IS_EXECUTABLE))
-        return cargo;
-    return 'ai-usagebar';
 }
 
 const Indicator = GObject.registerClass(
@@ -155,8 +61,7 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         this._settings = settings;
         this._openPrefs = openPrefs;
         this._vendor = vendor;
-        this._iconDir = iconDir;
-        this._marks = new Map();
+        this._markIcon = markLoader(iconDir);
         this._data = null;          // parsed snapshot for redraws
         this._report = null;        // parsed `usage --json` for the menu
         this._panelError = '';      // why the top bar shows ⚠, shown in the menu
@@ -258,53 +163,6 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         menu.addMenuItem(section);
     }
 
-    _metricRow(row, colors) {
-        const item = verticalBox({x_expand: true, style_class: 'aiub-metric'});
-        item.add_child(wrappedLabel(`${row.label}: ${row.valueText}`, 'aiub-heading'));
-        item.add_child(barWidget(row.percent, DETAIL_BAR_W, 6,
-            colors[row.severity] || colors.low, row.elapsed));
-        const reset = row.reset === 'now'
-            ? 'Resets now'
-            : row.reset
-                ? (row.regen ? `Regenerates ${row.regen} in ${row.reset}` : `Resets in ${row.reset}`)
-                : '';
-        const detail = [reset, row.detail].filter(Boolean).join(' · ');
-        if (detail)
-            item.add_child(wrappedLabel(detail, 'aiub-detail'));
-        const projected = row.projected == null ? '' : `on pace for ${row.projected}%`;
-        if (row.sparkPoints.length >= 3 || projected) {
-            const trend = new St.BoxLayout({style_class: 'aiub-trend'});
-            if (row.sparkPoints.length >= 3) {
-                trend.add_child(new St.Label({text: 'trend', style_class: 'aiub-trend-label'}));
-                const area = new St.DrawingArea({
-                    style_class: 'aiub-spark',
-                    x_expand: true,
-                    y_expand: true,
-                });
-                area.connect('repaint', () => drawSpark(area, row.sparkPoints));
-                trend.add_child(area);
-            }
-            if (projected)
-                trend.add_child(new St.Label({
-                    text: projected,
-                    style_class: 'aiub-projected',
-                    style: `color: ${row.projected >= 100 ? colors.critical : '#8b93a1'};`,
-                }));
-            item.add_child(trend);
-        }
-        return item;
-    }
-
-    _markIcon(brand) {
-        if (!brand)
-            return null;
-        if (!this._marks.has(brand)) {
-            const file = this._iconDir.get_child(`${brand}-symbolic.svg`);
-            this._marks.set(brand, file.query_exists(null) ? new Gio.FileIcon({file}) : null);
-        }
-        return this._marks.get(brand);
-    }
-
     _overview(summary, colors) {
         const box = verticalBox({x_expand: true, style_class: 'aiub-overview'});
         const bars = this._settings.get_string('menu-summary-style') === 'bars';
@@ -324,7 +182,7 @@ class AiUsageBarIndicator extends PanelMenu.Button {
     }
 
     _providerMenu(entry, colors) {
-        const status = entry.error ? ' · Error' : entry.stale ? ' · cached' : '';
+        const status = entry.error ? ' · Error' : entry.stale ? ' · Cached' : '';
         const title = entry.title + (entry.plan ? ` · ${entry.plan}` : '') + status;
         const icons = this._settings.get_boolean('menu-show-icons');
         const item = new PopupMenu.PopupSubMenuMenuItem(title, icons);
@@ -362,29 +220,12 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         item.insert_child_at_index(content, icons ? 2 : 1);
         item.accessible_name = [title, ...summary.rows.map(row => `${row.label}: ${row.valueText}`),
             summary.remaining ? `+${summary.remaining} more` : ''].filter(Boolean).join('. ');
+        // Expanded details share the provider rendering of the desktop widget.
         const section = new PopupMenu.PopupMenuSection();
         const details = verticalBox({x_expand: true, style_class: 'aiub-details'});
         section.actor.add_child(details);
         item.menu.addMenuItem(section);
-        if (entry.plan)
-            details.add_child(wrappedLabel(entry.plan, 'aiub-heading'));
-        if (entry.error)
-            details.add_child(wrappedLabel(entry.error, 'aiub-detail'));
-        for (const row of entry.rows) {
-            if (row.type === 'metric') {
-                details.add_child(this._metricRow(row, colors));
-            } else if (row.type === 'block') {
-                if (row.label)
-                    details.add_child(wrappedLabel(row.label, 'aiub-heading'));
-                for (const line of row.body)
-                    details.add_child(wrappedLabel(line, 'aiub-detail'));
-            } else {
-                const text = row.value ? `${row.label ? row.label + ': ' : ''}${row.value}` : row.label;
-                details.add_child(wrappedLabel(text, row.value ? 'aiub-detail' : 'aiub-heading'));
-            }
-        }
-        if (!entry.error && entry.rows.length === 0)
-            details.add_child(wrappedLabel('No usage data reported', 'aiub-detail'));
+        details.add_child(entryBody(entry, colors, {showBars: true, barWidth: DETAIL_BAR_W}));
         return item;
     }
 
@@ -431,14 +272,7 @@ class AiUsageBarIndicator extends PanelMenu.Button {
     }
 
     _colors() {
-        const g = k => this._settings.get_string(k);
-        return {
-            low: g('color-low'),
-            mid: g('color-mid'),
-            high: g('color-high'),
-            critical: g('color-critical'),
-            empty: g('color-empty'),
-        };
+        return readColors(this._settings);
     }
 
     _restartTimer() {
@@ -455,114 +289,8 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         });
     }
 
-    // Spawn `argv` in `job`'s slot (see newJob). `handlers.done(out, err, ok)`
-    // receives a finished, current run's output; `handlers.failed(short,
-    // detail)` a spawn failure, a timeout, or output that could not be read;
-    // `handlers.again()` re-requests a run that was asked for while busy.
     _run(job, argv, handlers) {
-        if (this._destroyed)
-            return;
-        if (job.busy) {
-            job.pending = true;
-            return;
-        }
-        job.busy = true;
-        const token = ++job.token;
-        const cancellable = new Gio.Cancellable();
-        job.cancellable = cancellable;
-        // Run whatever was requested while we were busy — never after
-        // destroy, where it would spawn into a torn-down indicator.
-        const again = () => {
-            if (job.pending && !this._destroyed) {
-                job.pending = false;
-                handlers.again();
-            }
-        };
-
-        let proc;
-        try {
-            proc = new Gio.Subprocess({
-                argv,
-                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            });
-            proc.init(cancellable);
-        } catch (e) {
-            job.busy = false;
-            job.cancellable = null;
-            job.pending = false;
-            handlers.failed(`could not run "${argv[0]}"`, String(e));
-            return;
-        }
-        job.proc = proc;
-
-        let timedOut = false;
-        const timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_TIMEOUT_SECS, () => {
-            timedOut = true;
-            if (job.timeoutId === timeoutId)
-                job.timeoutId = 0;
-            try {
-                proc.force_exit();
-            } catch (e) {}
-            cancellable.cancel();
-            if (job.token === token) {
-                job.busy = false;
-                handlers.failed('ai-usagebar took too long', `timed out after ${REFRESH_TIMEOUT_SECS}s`);
-                // Do not strand a request that arrived while this one hung.
-                again();
-            }
-            return GLib.SOURCE_REMOVE;
-        });
-        job.timeoutId = timeoutId;
-
-        const cleanup = () => {
-            if (job.timeoutId === timeoutId) {
-                GLib.source_remove(timeoutId);
-                job.timeoutId = 0;
-            }
-            if (job.cancellable === cancellable)
-                job.cancellable = null;
-            if (job.proc === proc)
-                job.proc = null;
-        };
-
-        proc.communicate_utf8_async(null, cancellable, (p, res) => {
-            // A superseded attempt must not paint: its output belongs to
-            // whatever was selected when it started.
-            const current = job.token === token && !this._destroyed;
-            if (current)
-                job.busy = false;
-            try {
-                const [, out, err] = p.communicate_utf8_finish(res);
-                cleanup();
-                if (timedOut || !current)
-                    return;
-                handlers.done(out || '', err || '', p.get_successful());
-            } catch (e) {
-                cleanup();
-                if (current && !(e instanceof GLib.Error &&
-                      e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) && !timedOut)
-                    handlers.failed('could not read the output', String(e));
-            } finally {
-                if (current)
-                    again();
-            }
-        });
-    }
-
-    _stop(job) {
-        job.pending = false;
-        if (job.timeoutId) {
-            GLib.source_remove(job.timeoutId);
-            job.timeoutId = 0;
-        }
-        if (job.cancellable)
-            job.cancellable.cancel();
-        if (job.proc) {
-            try {
-                job.proc.force_exit();
-            } catch (e) {}
-            job.proc = null;
-        }
+        runJob(job, argv, handlers, () => this._destroyed);
     }
 
     _refresh() {
@@ -798,8 +526,8 @@ class AiUsageBarIndicator extends PanelMenu.Button {
             GLib.source_remove(this._timer);
             this._timer = 0;
         }
-        this._stop(this._panelJob);
-        this._stop(this._reportJob);
+        stopJob(this._panelJob);
+        stopJob(this._reportJob);
         for (const id of this._viewIds ?? [])
             this._settings.disconnect(id);
         for (const id of this._sourceIds ?? [])
@@ -816,11 +544,14 @@ export default class AiUsageBarExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._indicators = [];
+        this._widget = null;
         this._place();
+        this._syncWidget();
         this._placeIds = [
             this._settings.connect('changed::panel-box', () => this._place()),
             this._settings.connect('changed::panel-index', () => this._place()),
             this._settings.connect('changed::vendor', () => this._place()),
+            this._settings.connect('changed::show-desktop-widget', () => this._syncWidget()),
         ];
     }
 
@@ -846,6 +577,19 @@ export default class AiUsageBarExtension extends Extension {
         });
     }
 
+    // The desktop widget is independent of the top bar: it also works with
+    // every top-bar provider switched off.
+    _syncWidget() {
+        const wanted = this._settings.get_boolean('show-desktop-widget');
+        if (wanted && !this._widget) {
+            this._widget = new DesktopWidget(this._settings, () => this.openPreferences(),
+                this.dir.get_child('icons'));
+        } else if (!wanted && this._widget) {
+            this._widget.destroy();
+            this._widget = null;
+        }
+    }
+
     _clear() {
         for (const {role, indicator} of this._indicators) {
             indicator.destroy();
@@ -859,6 +603,8 @@ export default class AiUsageBarExtension extends Extension {
             this._settings.disconnect(id);
         this._placeIds = null;
         this._clear();
+        this._widget?.destroy();
+        this._widget = null;
         this._settings = null;
     }
 }
