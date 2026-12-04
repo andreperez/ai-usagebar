@@ -1523,7 +1523,8 @@ After saving:
 
 For setup, prerequisites and verification, start with [DEVELOPMENT.md](DEVELOPMENT.md)
 and [CONTRIBUTING.md](CONTRIBUTING.md). The [GNOME extension guide](gnome-extension/README.md)
-explains its provider overview, trends in expanded details and focused tests.
+explains its provider overview, trends in expanded details and tests for menu
+startup and refresh behavior.
 
 ## TODO
 

@@ -113,6 +113,30 @@ test('provider overview keeps standalone actions before data loads', () => {
     assert.deepEqual(calls, ['panel', 'report', 'tui', 'settings']);
 });
 
+test('initial provider menu uses the primary monitor without measuring a detached indicator', () => {
+    const paint = source.match(/\n {4}_paintReport\(report\) \{\n[\s\S]*?\n {4}\}/);
+    assert.ok(paint);
+    const layoutManager = {
+        primaryMonitor: {height: 900},
+        findMonitorForActor: () => assert.fail('must not measure an indicator outside the stage'),
+    };
+    const View = runInNewContext(`(class { ${paint[0]} })`, {
+        global: {stage: {get_key_focus: () => null}},
+        Main: {layoutManager},
+    });
+    const view = new View();
+    view.get_stage = () => null;
+    view._providerItems = new Map();
+    view._providers = {box: {vadjustment: {value: 0}}, actor: {}, removeAll() {}};
+    view._message = () => {};
+
+    view._paintReport(null);
+    assert.equal(view._providers.actor.style, 'max-height: 540px;');
+    layoutManager.primaryMonitor = null;
+    view._paintReport(null);
+    assert.equal(view._providers.actor.style, 'max-height: 480px;');
+});
+
 test('report refresh preserves provider order, open submenu, focus and scroll', () => {
     const paint = source.match(/\n {4}_paintReport\(report\) \{\n[\s\S]*?\n {4}\}/);
     assert.ok(paint);
@@ -122,9 +146,10 @@ test('report refresh preserves provider order, open submenu, focus and scroll', 
     const View = runInNewContext(`${instant[0]}\n(class { ${paint[0]} })`, {
         Config: {PACKAGE_VERSION: '51.1'},
         global: {stage: {get_key_focus: () => focus}},
-        Main: {layoutManager: {findMonitorForActor: () => ({height: 1000})}},
+        Main: {layoutManager: {primaryMonitor: {height: 900}, findMonitorForActor: () => ({height: 1000})}},
     });
     const view = new View();
+    view.get_stage = () => ({});
     const oldItem = {active: true, menu: {isOpen: true, actor: {contains: () => true}}};
     view._providerItems = new Map([['claude', oldItem]]);
     const adjustment = {value: 45};

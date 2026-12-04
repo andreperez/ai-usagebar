@@ -405,7 +405,9 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         const scroll = adjustment.value;
         this._providers.removeAll();
         this._providerItems.clear();
-        const monitor = Main.layoutManager.findMonitorForActor(this) || Main.layoutManager.primaryMonitor;
+        // The initial paint runs before the indicator is attached to the stage.
+        const monitor = (this.get_stage() && Main.layoutManager.findMonitorForActor(this))
+            || Main.layoutManager.primaryMonitor;
         this._providers.actor.style = `max-height: ${Math.floor((monitor?.height || 800) * 0.6)}px;`;
         if (this._panelError)
             this._message(this._providers, `Top bar: ${this._panelError}`);

@@ -63,9 +63,10 @@ node --test gnome-extension/layout.test.mjs
 make desktop-test
 ```
 
-The focused tests exercise menu construction, standalone actions, submenu
-restoration, focus and scroll retention, countdowns and trends with
-simulated Shell objects. They do not load GNOME widgets or validate rendering.
+The focused tests use simulated Shell objects to check menu construction,
+startup monitor fallback, standalone actions, submenu restoration, focus and
+scroll retention, countdowns and trends. They do not load GNOME widgets or
+validate rendering.
 The full contributor checks are documented in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 To adjust the presentation, edit `_overview()` and `_providerMenu()` in
@@ -144,7 +145,9 @@ order, including named accounts and custom providers without frontend
 registration. Up to two summary rows stay visible per provider, with a `+N more`
 hint when additional rows are available. Metrics take precedence over text-value
 rows in the summary; expandable submenus show the full details. The list scrolls
-vertically when needed and is limited to 60% of the monitor height.
+vertically when needed and is limited to 60% of the monitor height. The first
+render uses the primary monitor rather than measuring the indicator before it
+is attached to the Shell's scene, which would emit a `St-CRITICAL` warning.
 
 Each submenu shows the provider's plan, metric labels and values, bars,
 reset countdowns, text and blocks. The report supplies bar severity. Absent
