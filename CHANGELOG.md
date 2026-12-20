@@ -17,6 +17,9 @@
   submenus. Preserve the open provider, provider focus and scroll position during
   report refreshes, and keep Refresh now, Open TUI and Settings available below
   the list even while loading or displaying an error.
+- **GNOME:** `install.sh` says that schema changes need a rerun, and the
+  stylesheet keeps the header, tabs, pill, icon-button and body rules the
+  desktop widget and the expanded details still use.
 
 ## [1.61.0] — 2026-12-19
 

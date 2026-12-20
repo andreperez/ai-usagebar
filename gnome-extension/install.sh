@@ -10,6 +10,9 @@ usage() {
     echo "  (no option)  symlink this folder; edits apply on the next shell reload"
     echo "  --copy       copy this folder; use it when the checkout is not mounted"
     echo "               yet at login. Run again after changing or updating it."
+    echo
+    echo "Schema changes (schemas/*.xml) always need a rerun: this script recompiles"
+    echo "the GSettings schema; a plain pull does not."
 }
 
 MODE=link

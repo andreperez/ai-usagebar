@@ -111,6 +111,11 @@ A copy does not follow the checkout: after editing or updating it, run
 `./install.sh --copy` again and reload the shell. Running `./install.sh` without
 the option switches back to the symlink.
 
+A symlink picks up most edits on the next reload, but schema changes
+(`schemas/*.xml`) are the exception: the compiled `gschemas.compiled` is
+regenerated only by this script, so run `./install.sh` again after a pull that
+touches it, or the new keys stay missing until you do.
+
 Manual equivalent:
 
 ```bash
@@ -153,8 +158,8 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 
 Optional and off by default: switch on **Show desktop widget** in preferences.
 It draws a card on the desktop of the chosen monitor (**Monitor**, primary by
-default) with the same provider tabs, header, refresh and settings buttons and
-metric rows as the click menu, in a denser layout. **Layout → List** drops the
+default) with provider tabs, a header with refresh and settings buttons and the
+provider's metric rows, in a denser layout. **Layout → List** drops the
 tabs and stacks every chosen provider, each with its own header; when they
 do not fit, the list scrolls under the first header. On short work areas the
 card reduces the vertical margin if necessary to leave room for the list.
