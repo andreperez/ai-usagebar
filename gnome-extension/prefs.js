@@ -324,6 +324,12 @@ export default class AiUsageBarPrefs extends ExtensionPreferences {
         const compactMenu = new Adw.SwitchRow({title: _('Compact spacing')});
         settings.bind('menu-compact', compactMenu, 'active', Gio.SettingsBindFlags.DEFAULT);
         menu.add(compactMenu);
+        const expandProviders = new Adw.SwitchRow({
+            title: _('Expand all providers'),
+            subtitle: _('Show every usage row instead of two, without opening each provider'),
+        });
+        settings.bind('menu-expand-providers', expandProviders, 'active', Gio.SettingsBindFlags.DEFAULT);
+        menu.add(expandProviders);
 
         // ── Colours ────────────────────────────────────────────────────────
         const colors = new Adw.PreferencesGroup({

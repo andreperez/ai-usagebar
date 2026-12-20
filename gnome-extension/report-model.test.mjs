@@ -312,6 +312,15 @@ assert.deepEqual(preview(projectEntry({id: 'x', sections: [
 ]})), {rows: [{label: 'Balance', valueText: '-$1.25', headline: 'value'}], remaining: 0});
 assert.deepEqual(preview(absent).rows.map(row => row.label), ['Weekly']);
 
+// An expanded overview keeps every candidate, in the same order and wording.
+for (const entry of [antigravity, grouped, balance, failed, absent]) {
+    const all = summarize(entry.rows, null);
+    assert.deepEqual(all.rows.slice(0, 2), preview(entry).rows);
+    assert.equal(all.remaining, 0);
+}
+assert.deepEqual(summarize(grouped.rows, null).rows.map(row => row.label),
+    ['Overall', 'Breakdown · Chat', 'Breakdown · Imagine', 'Breakdown · Voice']);
+
 // Future providers need no registration. Unsafe brand paths never name assets.
 assert.equal(brandSlug('new-brand', 'custom:future'), 'new-brand');
 assert.equal(brandSlug(undefined, 'anthropic@work'), 'anthropic');

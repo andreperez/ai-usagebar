@@ -141,13 +141,15 @@ function sectionRow(section, nowMs) {
     return label || value ? {type: 'text', label, value} : null;
 }
 
-// A collapsed overview is a preview, not a synthetic quota.
-export function summarize(rows) {
+// A collapsed overview is a preview, not a synthetic quota. `limit` of null
+// keeps every candidate row, for a menu that shows all of them at once.
+export function summarize(rows, limit = 2) {
     const metrics = contextualMetrics(rows);
     const candidates = metrics.length ? metrics : rows
         .filter(row => row.type === 'text' && row.value)
         .map(row => ({label: row.label, valueText: row.value, headline: 'value'}));
-    return {rows: candidates.slice(0, 2), remaining: Math.max(0, candidates.length - 2)};
+    const shown = limit === null ? candidates.length : limit;
+    return {rows: candidates.slice(0, shown), remaining: Math.max(0, candidates.length - shown)};
 }
 
 // Marks are optional assets, addressed by the report's brand, not a vendor

@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Added
+
+- **GNOME:** optional **Expand all providers** menu setting, off by default.
+  When on, the provider list shows every usage row of each provider instead of
+  two, so no provider has to be opened. Text blocks and other details remain in
+  the submenus.
+- **GNOME:** `gnome-extension/install.sh --copy` installs a copy of the
+  extension instead of a symlink, for checkouts on a volume that is not mounted
+  yet at login.
+
 ### Changed
 
 - **GNOME:** replace provider tabs with a scrollable overview of every enabled

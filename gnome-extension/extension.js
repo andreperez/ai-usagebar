@@ -107,7 +107,7 @@ class AiUsageBarIndicator extends PanelMenu.Button {
             'show-weekly', 'show-extra', 'color-low', 'color-mid',
             'color-high', 'color-critical', 'color-empty',
             'panel-pools', 'panel-auto-threshold',
-            'menu-summary-style', 'menu-show-icons', 'menu-compact',
+            'menu-summary-style', 'menu-show-icons', 'menu-compact', 'menu-expand-providers',
         ];
         this._viewIds = viewKeys.map(k =>
             this._settings.connect(`changed::${k}`, () => this._render()));
@@ -211,7 +211,9 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         const content = verticalBox({x_expand: true, style_class: 'aiub-provider-content'});
         item.remove_child(item.label);
         content.add_child(item.label);
-        const summary = summarize(entry.error ? [] : entry.rows);
+        // Two rows preview a provider; the expanded setting shows them all.
+        const summary = summarize(entry.error ? [] : entry.rows,
+            this._settings.get_boolean('menu-expand-providers') ? null : 2);
         if (summary.rows.length)
             content.add_child(this._overview(summary, colors));
         else if (!entry.error)

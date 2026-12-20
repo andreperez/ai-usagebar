@@ -1,23 +1,54 @@
 #!/usr/bin/env bash
-# Dev install for the AI Usage Bar GNOME Shell extension.
-# Symlinks this folder into ~/.local/share/gnome-shell/extensions and
-# compiles the GSettings schema. Run, then reload the shell.
+# Install the AI Usage Bar GNOME Shell extension from this checkout.
+# Compiles the GSettings schema, then symlinks (default, for development) or
+# copies (--copy) this folder into ~/.local/share/gnome-shell/extensions.
+# Run, then reload the shell.
 set -euo pipefail
 
+usage() {
+    echo "Usage: install.sh [--copy]"
+    echo "  (no option)  symlink this folder; edits apply on the next shell reload"
+    echo "  --copy       copy this folder; use it when the checkout is not mounted"
+    echo "               yet at login. Run again after changing or updating it."
+}
+
+MODE=link
+case "$#:${1-}" in
+    0:) ;;
+    1:--copy) MODE=copy ;;
+    1:-h | 1:--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
 UUID="ai-usagebar@akitaonrails.github.io"
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEST="$HOME/.local/share/gnome-shell/extensions/$UUID"
+
+# Replacing DEST would delete the files being installed.
+if [[ ! -L "$DEST" && "$SRC" -ef "$DEST" ]]; then
+    echo "error: run install.sh from the source checkout, not the installed copy" >&2
+    exit 1
+fi
 
 echo "› Compiling schema…"
 glib-compile-schemas "$SRC/schemas"
 
-echo "› Linking $DEST → $SRC"
 mkdir -p "$(dirname "$DEST")"
 rm -rf "$DEST"
-ln -s "$SRC" "$DEST"
+if [[ $MODE == copy ]]; then
+    echo "› Copying $SRC → $DEST"
+    cp -r "$SRC" "$DEST"
+else
+    echo "› Linking $DEST → $SRC"
+    ln -s "$SRC" "$DEST"
+fi
 
 echo
-echo "✓ Installed (dev symlink)."
+if [[ $MODE == copy ]]; then
+    echo "✓ Installed (copy). Run again with --copy after changing the source."
+else
+    echo "✓ Installed (dev symlink)."
+fi
 echo
 echo "Next:"
 echo "  1. Reload GNOME Shell:"

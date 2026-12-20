@@ -64,21 +64,25 @@ make desktop-test
 
 The focused tests use simulated Shell objects to check menu construction,
 startup monitor fallback, standalone actions, submenu restoration, focus and
-scroll retention, countdowns and trends. They do not load GNOME widgets or
-validate rendering.
+scroll retention, the two-row and expanded summaries, and the shared provider
+details. They do not load GNOME widgets or validate rendering.
 The full contributor checks are documented in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 To adjust the presentation, edit `_overview()` and `_providerMenu()` in
 `extension.js`, and the `.aiub-providers` and `.aiub-overview` rules in
-`stylesheet.css`. The existing `summarize()` helper in `report-model.js` selects
-the preview rows; the backend report, provider registration and settings schema
-are unchanged. This view replaces provider tabs; it does not add a layout selector.
-The selected-provider header and report-age footer are no longer displayed.
+`stylesheet.css`. The `summarize()` helper in `report-model.js` selects the
+preview rows: two per provider, or every row when **Expand all providers** is on.
+Expanded details reuse `entryBody()` from `entry-view.js`, which the desktop
+widget also uses, so a change there reaches both. The backend report and provider
+registration are unchanged. This view replaces provider tabs; it does not add a
+layout selector. The selected-provider header and report-age footer are no
+longer displayed.
 
 ## TODO
 
-- Capture before/after screenshots against the tabbed menu with matching data,
-  theme and scale before proposing the visual change upstream.
+- Refresh the before/after screenshots against the current tabbed menu with
+  matching data, theme and scale before proposing the visual change upstream.
+  Earlier captures predate the merged desktop widget and **Expand all providers**.
 - Validate the native menu on the declared Shell versions, including keyboard
   navigation, refresh with an open submenu, long provider lists, large text and
   light/dark themes. Source contracts and metadata are not runtime evidence.
@@ -86,13 +90,26 @@ The selected-provider header and report-age footer are no longer displayed.
 
 ## Install (dev)
 
+From this folder:
+
 ```bash
-./install.sh
+./install.sh          # symlink: for development
+# or
+./install.sh --copy   # independent copy
 # then reload the shell:
 #   X11      → Alt+F2, type 'r', Enter
 #   Wayland  → log out / in
 gnome-extensions enable ai-usagebar@akitaonrails.github.io
 ```
+
+Use `--copy` if the checkout is on a volume that is not mounted yet when you log
+in, such as an encrypted dataset unlocked afterwards. GNOME Shell looks for
+extensions when it starts, so a symlink into that volume is still broken then
+and the extension does not appear until you log out and in again.
+
+A copy does not follow the checkout: after editing or updating it, run
+`./install.sh --copy` again and reload the shell. Running `./install.sh` without
+the option switches back to the symlink.
 
 Manual equivalent:
 
@@ -128,6 +145,7 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 | Provider summary | bars and values | Menu and widget. In the menu, choose values only to hide the summary bars; expanded metric bars remain visible. |
 | Show provider icons | on | Menu and widget. In the menu, controls icons beside provider summaries, with a generic fallback for providers without an asset. |
 | Compact spacing | off | Menu and widget. In the menu, reduces provider-row and summary spacing without hiding data. |
+| Expand all providers | off | Menu only. Shows every usage row of each provider instead of two, so no provider needs to be opened. |
 
 ## Desktop widget
 
@@ -165,10 +183,12 @@ configured interval while it is open. It lists every enabled provider in report
 order, including named accounts and custom providers without frontend
 registration. Up to two summary rows stay visible per provider, with a `+N more`
 hint when additional rows are available. Metrics take precedence over text-value
-rows in the summary; expandable submenus show the full details. The list scrolls
-vertically when needed and is limited to 60% of the monitor height. The first
-render uses the primary monitor rather than measuring the indicator before it
-is attached to the Shell's scene, which would emit a `St-CRITICAL` warning.
+rows in the summary. Switch on **Expand all providers** to show every usage row
+of each provider in the list, so no provider has to be opened; text blocks and
+other details still live in the expandable submenus. The list scrolls vertically
+when needed and is limited to 60% of the monitor height, also when expanded. The
+first render uses the primary monitor rather than measuring the indicator before
+it is attached to the Shell's scene, which would emit a `St-CRITICAL` warning.
 
 Each submenu shows the provider's plan, metric labels and values, bars,
 reset countdowns, text and blocks. The report supplies bar severity. Absent
@@ -177,8 +197,9 @@ sign. Errors remain messages rather than becoming zero usage. **Refresh now**,
 **Open TUI** and **Settings** remain standalone actions below the provider list,
 including when the report is empty or unavailable.
 
-**Menu appearance** controls summary bars, provider icons, and spacing
-independently of the top bar. Changes apply immediately and preserve the
+**Menu appearance** controls summary bars, provider icons, spacing and whether
+all usage rows are shown, independently of the top bar. Changes apply
+immediately and preserve the
 open submenu, provider focus and scroll position. Bar fills reuse the existing severity colours;
 backgrounds, text and selection follow the Shell theme. Provider artwork is
 reused from the Omarchy integration; see [sources and licences](icons/README.md).

@@ -194,7 +194,7 @@ test('report refresh preserves provider order, open submenu, focus and scroll', 
 });
 
 // The provider overview keeps the existing appearance settings live.
-for (const key of ['menu-summary-style', 'menu-show-icons', 'menu-compact']) {
+for (const key of ['menu-summary-style', 'menu-show-icons', 'menu-compact', 'menu-expand-providers']) {
     assert.match(source, new RegExp(`get_(?:string|boolean)\\('${key}'\\)`),
         `${key} must still affect the provider menu`);
     assert.match(source, new RegExp(`'${key}'`),
@@ -303,6 +303,34 @@ test('provider menu shows summaries inline and shared details in the submenu', (
     assert.deepEqual(texts(home.actor).slice(0, 2), ['Home', 'No usage data reported']);
     assert.ok(texts(lab.menu).includes('No API key'), 'the error message sits in the submenu');
     assert.match(lab.accessible_name, /^Lab · Error$/);
+});
+
+test('expand all providers shows every usage row instead of two', () => {
+    const wide = parseReport(JSON.stringify({entries: [{id: 'custom:example@work',
+        display_name: 'Work', sections: [
+            {type: 'metric', label: 'Session', percent: 10},
+            {type: 'metric', label: 'Weekly', percent: 20},
+            {type: 'metric', label: 'Extra', percent: 30},
+        ]}]}));
+    const paint = expand => {
+        const view = Object.assign(Object.create(Menu.prototype), {
+            _settings: {
+                get_boolean: key => key === expand,
+                get_string: () => 'values',
+            },
+            _markIcon: () => null,
+            _colors: () => ({}),
+            _panelError: '',
+            _providerItems: new Map(),
+            _providers: new Section(),
+            get_stage: () => ({}),
+        });
+        view._paintReport(wide);
+        return texts([...view._providerItems.values()][0].actor);
+    };
+    assert.deepEqual(paint('menu-compact').slice(1), ['Session', '10%', 'Weekly', '20%', '+1 more']);
+    assert.deepEqual(paint('menu-expand-providers').slice(1),
+        ['Session', '10%', 'Weekly', '20%', 'Extra', '30%']);
 });
 
 // Report states replace the list but keep the section available.
