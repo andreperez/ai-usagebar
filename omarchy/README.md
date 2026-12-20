@@ -39,8 +39,11 @@ omarchy plugin remove akitaonrails.ai-usagebar
 ## Controls
 
 - Bar: left-click opens the native Quattro usage panel; right-click
-  intentionally launches `ai-usagebar-tui` in a terminal; middle-click or the
-  mouse wheel switches to the next provider the bar is showing. A provider
+  intentionally launches `ai-usagebar-tui` in a terminal; middle-click switches
+  to the next provider the bar is showing. The mouse wheel moves one provider
+  per notch (down is next, as in the workspace switcher), and a two-finger
+  touchpad swipe on either axis moves one provider per swipe. A single
+  provider chip slides out and the next one slides in. A provider
   hidden from the bar stays in the panel. With **Show all providers** on the
   bar draws one chip per entry, and left-clicking a chip opens the panel on
   the entry that chip stands for (clicking the chip the panel already shows
@@ -172,6 +175,7 @@ omarchy bar set akitaonrails.ai-usagebar showAll true --json
 # Color-code bar values, panel meters, and the tooltip by usage level
 # (green → yellow → orange → red from the Omarchy theme). The default is false.
 omarchy bar set akitaonrails.ai-usagebar colorCodeUsage true --json
+omarchy bar set akitaonrails.ai-usagebar brandColors true --json
 
 # Draw a tick on each panel meter where an even burn would sit by now (in the
 # left reading, the share that should still remain). The default is true.
@@ -208,16 +212,21 @@ omarchy bar set akitaonrails.ai-usagebar showCursorOnDemand false --json
 omarchy bar set akitaonrails.ai-usagebar showCursorCredits false --json
 
 # Antigravity's chip shows one figure per model pool: the most-used Session or
-# Weekly window of Gemini and of Claude & GPT OSS.
+# Weekly window of Gemini and of Third-party models.
 omarchy bar set akitaonrails.ai-usagebar showAntigravityGemini false --json
 omarchy bar set akitaonrails.ai-usagebar showAntigravityClaudeGpt false --json
 ```
 
 The refresh interval is clamped to 30–3600 seconds. The `provider` setting
-prefers an exact entry id; if there is no exact match, a base id such as
-`anthropic` selects all accounts for that provider. `showValue`,
+prefers the exact spelling of an entry ID, as does the saved selection.
+For example, `openrouter@work` takes precedence over `openrouter@Work`.
+If the exact spelling is absent, matching ignores case. A base ID such as
+`anthropic` selects all accounts when there is no matching default entry.
+`showValue`,
 `showProvider`, and `showAll` change only the top-bar label; `colorCodeUsage`
-also recolors the panel meters and tooltip; `paceMarker` only adds or removes
+also recolors the panel meters and tooltip; `brandColors` (off by default)
+tints each provider logo with its brand color, softened toward the foreground,
+and a usage warning color still wins; `paceMarker` only adds or removes
 the tick on the panel meters; `barWindow`
 changes the top-bar value and its tooltip/hero echo; none hide report
 details or change provider fetching. Cursor is the exception to the window
@@ -230,7 +239,7 @@ section of the settings flips the same switches. The last remaining figure
 cannot be turned off. A pool
 the report does not contain does not count as that last figure. The bar's
 urgent color follows the pools still on the chip; each panel row keeps its
-own color. Antigravity works the same way: Gemini and Claude & GPT OSS are
+own color. Antigravity works the same way: Gemini and Third-party models are
 independent pools, each represented by its most-used Session or Weekly window,
 and the pool buttons above its list hide both of that pool's windows. For every
 other provider, panel rows list every window and the alert
@@ -313,9 +322,13 @@ off removes the switcher, the bar alert and the shortcut.
 While the view is on, the plugin runs `usage --json --priorities` with the
 settings below. While it is off, the plugin runs the plain `usage --json` and
 nothing is recorded. The Rust backend owns the ranking, the rates and the
-urgency rule; the plugin only formats them. The history lives in
-`~/.cache/ai-usagebar/priority/history.json`: provider and metric ids,
-percentages and timestamps for the last 25 hours, at most 16,384 samples.
+urgency rule. The plugin only formats them. The history lives in
+`~/.cache/ai-usagebar/priority/history.json` and stores provider and metric IDs,
+window durations, percentages, and timestamps for the last 25 hours, up to
+16,384 samples. Different windows keep separate rates even when their labels
+and reset times match. Older samples without a window duration cannot
+identify the quota. After upgrading, the recent rate becomes available
+again once matching readings span at least 30 minutes.
 
 Each card shows the provider's position, its state (urgent, spare quota, on
 pace, exhausted, unavailable or no forecast) and a one-line summary. Hover for

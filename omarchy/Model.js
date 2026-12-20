@@ -2,6 +2,9 @@
 // QML globals so the exact report contract and selection behavior can also be
 // exercised by Node in CI.
 
+var ANTIGRAVITY_THIRD_PARTY_LABEL = "Third-party models"
+var ANTIGRAVITY_LEGACY_THIRD_PARTY_LABEL = "Claude & GPT OSS"
+
 function cleanText(value, maxLength) {
   var text = value === undefined || value === null ? "" : String(value)
   // The Rust projection already strips terminal controls. This second, cheap
@@ -106,7 +109,12 @@ function normalizeEntry(raw) {
   var sections = []
   for (var i = 0; i < sourceSections.length && i < 96; i++) {
     var section = normalizeSection(sourceSections[i])
-    if (section) sections.push(section)
+    if (!section) continue
+    // The widget and CLI can be upgraded separately.
+    if (baseProvider(id) === "antigravity" && section.type === "metric"
+        && section.label === ANTIGRAVITY_LEGACY_THIRD_PARTY_LABEL)
+      section.label = ANTIGRAVITY_THIRD_PARTY_LABEL
+    sections.push(section)
   }
   var error = raw.error === undefined || raw.error === null ? "" : cleanText(raw.error, 1200)
   return {
@@ -116,6 +124,7 @@ function normalizeEntry(raw) {
     short_name: cleanText(raw.short_name, 24),
     icon: cleanText(raw.icon, 8).trim(),
     brand: cleanText(raw.brand, 32).trim(),
+    brandColor: normalizeBrandColor(raw.brand_color),
     plan: cleanText(raw.plan, 240),
     status: error !== "" || raw.status === "error" ? "error" : "ready",
     error: error,
@@ -172,13 +181,23 @@ function providerIcon(entry) {
   return icon === "" ? "󰚩" : icon
 }
 
+// Account labels preserve case. Try the saved spelling before accepting a
+// case-insensitive match from older settings.
+function entriesMatchingId(list, wanted) {
+  var exact = list.filter(function(entry) { return entry.id === wanted })
+  if (exact.length > 0) return exact
+  var folded = wanted.toLowerCase()
+  return list.filter(function(entry) { return String(entry.id).toLowerCase() === folded })
+}
+
 function filteredEntries(entries, configuredProvider) {
   var list = Array.isArray(entries) ? entries : []
-  var wanted = String(configuredProvider || "").trim().toLowerCase()
+  var wanted = String(configuredProvider || "").trim()
   if (wanted === "") return list.slice()
-  var exact = list.filter(function(entry) { return String(entry.id).toLowerCase() === wanted })
-  if (exact.length > 0) return exact
-  return list.filter(function(entry) { return baseProvider(entry.id).toLowerCase() === wanted })
+  var matches = entriesMatchingId(list, wanted)
+  if (matches.length > 0) return matches
+  var base = wanted.toLowerCase()
+  return list.filter(function(entry) { return baseProvider(entry.id).toLowerCase() === base })
 }
 
 function selectedIndex(entries, selectedId) {
@@ -190,15 +209,13 @@ function selectedIndex(entries, selectedId) {
 function preferredEntryId(entries, primaryProvider, rememberedEntryId) {
   var list = Array.isArray(entries) ? entries : []
   if (list.length === 0) return ""
-  var remembered = cleanText(rememberedEntryId, 180).trim().toLowerCase()
-  for (var r = 0; r < list.length; r++)
-    if (String(list[r].id).toLowerCase() === remembered) return list[r].id
-  var primary = String(primaryProvider || "").toLowerCase()
-  for (var i = 0; i < list.length; i++)
-    if (String(list[i].id).toLowerCase() === primary) return list[i].id
-  for (var j = 0; j < list.length; j++)
-    if (baseProvider(list[j].id).toLowerCase() === primary) return list[j].id
-  return list[0].id
+  var remembered = cleanText(rememberedEntryId, 180).trim()
+  if (remembered !== "") {
+    var matches = entriesMatchingId(list, remembered)
+    if (matches.length > 0) return matches[0].id
+  }
+  var preferred = filteredEntries(list, primaryProvider)
+  return preferred.length > 0 ? preferred[0].id : list[0].id
 }
 
 function settingsWithOverrides(settings, moduleName, overrides) {
@@ -375,6 +392,9 @@ function metricKeys(entry) {
     }
     var group = cleanText(section.group, 80).trim() || heading
     var label = cleanText(section.label, 160).trim()
+    // Keep persisted hiddenMetrics keys stable across upgrades and downgrades.
+    if (baseProvider(entry.id) === "antigravity" && label === ANTIGRAVITY_THIRD_PARTY_LABEL)
+      label = ANTIGRAVITY_LEGACY_THIRD_PARTY_LABEL
     var base = group === "" ? label : group + " / " + label
     var count = hasOwn(seen, base) ? seen[base] : 0
     seen[base] = count + 1
@@ -572,6 +592,29 @@ function anyAlarming(entries) {
   return false
 }
 
+// The report sends a lowercase #rrggbb next to `brand`, or nothing. Anything
+// else is dropped so a hostile or garbled value never reaches a colour binding.
+function normalizeBrandColor(value) {
+  var text = typeof value === "string" ? value.trim() : ""
+  return /^#[0-9a-f]{6}$/i.test(text) ? text.toLowerCase() : ""
+}
+
+// Muted brand tint: 80% brand, 20% of the current foreground (channels 0..1).
+// Returns null for an invalid brand colour so the caller keeps its own tint.
+function blendBrandColor(brandHex, fgR, fgG, fgB) {
+  var hex = normalizeBrandColor(brandHex)
+  if (hex === "") return null
+  var fg = [Number(fgR), Number(fgG), Number(fgB)]
+  var out = {}
+  var names = ["r", "g", "b"]
+  for (var i = 0; i < 3; i++) {
+    var brand = parseInt(hex.substr(1 + i * 2, 2), 16) / 255
+    var mix = brand * 0.8 + (isFinite(fg[i]) ? fg[i] : 0) * 0.2
+    out[names[i]] = Math.min(1, Math.max(0, mix))
+  }
+  return out
+}
+
 // The mark an entry is drawn with. The report names the provider — its own
 // for a built-in, the one a `[[custom]]` provider borrowed through `brand` —
 // and this file owns the artwork, because each frontend ships its own. An
@@ -631,6 +674,8 @@ function brandFileFor(provider) {
       return "nous.svg"
     case "opencode-go":
       return "opencode.svg"
+    case "openkodo":
+      return "openkodo.svg"
     case "ollama":
       return "ollama.svg"
     case "muse-code":
@@ -680,6 +725,7 @@ function barChips(entries, selected, showAll, showValue, showProvider, loading, 
       // The bar turns each chip into a target for its own entry.
       id: entry.id,
       brand: brand,
+      brandColor: brand !== "" ? normalizeBrandColor(entry.brandColor) : "",
       icon: brand !== "" ? providerIcon(entry) : (labelOnly ? "" : "󰚩"),
       tag: tag,
       labelOnly: labelOnly,
@@ -1027,7 +1073,7 @@ function antigravityPoolOf(section) {
   // Per-model Gemini pools (currently "Gemini 4 Argon") belong to the same
   // visibility control and headline as the shared Gemini windows.
   if (section.label === "Gemini" || section.label.indexOf("Gemini ") === 0) return "gemini"
-  if (section.label === "Claude & GPT OSS") return "third_party"
+  if (section.label === ANTIGRAVITY_THIRD_PARTY_LABEL) return "third_party"
   return ""
 }
 
@@ -1530,7 +1576,7 @@ function antigravityDualHeadline(entry, flags, showAs, barWindow) {
   var show = antigravityBarFlags(entry, flags)
   var definitions = [
     { id: "gemini", label: "Gemini" },
-    { id: "third_party", label: "Claude & GPT OSS" }
+    { id: "third_party", label: ANTIGRAVITY_THIRD_PARTY_LABEL }
   ]
   var parts = []
   for (var i = 0; i < definitions.length; i++) {
@@ -1585,7 +1631,7 @@ function antigravityDualHeadline(entry, flags, showAs, barWindow) {
     percent: worse.percent,
     severity: worse.severity,
     allCritical: allCritical,
-    label: "Gemini · Claude & GPT OSS"
+    label: "Gemini · " + ANTIGRAVITY_THIRD_PARTY_LABEL
   }
 }
 
@@ -1915,6 +1961,40 @@ function adjacentBarEntryId(entries, selectedId, delta) {
   var entry = list[next]
   return entry && entry.id !== undefined && entry.id !== null && entry.id !== ""
     ? String(entry.id) : ""
+}
+
+// Wheel and touchpad input over the bar, reduced to provider steps. Pass the
+// previous result back as `state` (or {} once the gesture settles); `step` is
+// 1 for the next provider, -1 for the previous one, 0 for none.
+//
+// Direction follows the shell's own widgets (Workspaces, media): a negative
+// delta, wheel down, is the next entry. A mouse notch (angle units only) is one
+// step, adding up smaller high-resolution deltas to 120 like Util.wheelSteps,
+// so a fast spin still moves once per notch. A two-finger swipe sends many
+// small pixel deltas on either axis; it steps once at 12 px and then holds
+// until the gesture settles.
+function barWheelStep(state, pixelX, pixelY, angleX, angleY) {
+  var prev = state || {}
+  var travel = Number(prev.travel) || 0
+  var held = {travel: travel, unit: prev.unit || "", latched: prev.latched === true, step: 0}
+  var pixels = pixelX !== 0 || pixelY !== 0
+  var x = pixels ? pixelX : angleX
+  var y = pixels ? pixelY : angleY
+  if (!isFinite(x) || !isFinite(y)) return held
+  var delta = Math.abs(x) >= Math.abs(y) ? x : y
+  if (delta === 0) return held
+  var unit = pixels ? "pixels" : "angle"
+  if (prev.unit !== unit || travel * delta < 0) travel = 0
+  if (unit === "angle") {
+    travel += Math.max(-120, Math.min(120, delta))
+    if (Math.abs(travel) < 120) return {travel: travel, unit: unit, latched: false, step: 0}
+    var notch = travel < 0 ? -120 : 120
+    return {travel: travel - notch, unit: unit, latched: false, step: notch < 0 ? 1 : -1}
+  }
+  if (prev.latched === true && prev.unit === unit) return held
+  travel += delta
+  if (Math.abs(travel) < 12) return {travel: travel, unit: unit, latched: false, step: 0}
+  return {travel: 0, unit: unit, latched: true, step: travel < 0 ? 1 : -1}
 }
 
 function providerDisplaySummary(rows) {

@@ -24,15 +24,15 @@ that carries an error shows that error instead of a 0% bar. A window the
 report omits is left out rather than drawn as empty.
 
 Antigravity is the first vendor with **two independent quota pools** (Gemini,
-and Claude & GPT OSS), each carrying its own 5-hour and weekly window. The menu
+and Third-party models), each carrying its own 5-hour and weekly window. The menu
 shows the report's `Session` and `Weekly` headings with one row per pool, and
 the **top bar** draws one segment per pool per window — see [Two-pool vendors](#two-pool-vendors).
 Quota comes from whichever Antigravity product is running locally (the app, the
 IDE, or an interactive `agy` session). When no local server is found, or a
-running `agy` cannot be queried, the binary falls back to the Google session
-Antigravity saved at sign-in: it asks `agy -p "/quota"` first when `agy` is
-installed, keeps `agy`'s last reading (marked stale) when `agy` does not
-answer. Direct Cloud Code requests are disabled by default. A product that
+running `agy` cannot be queried, the binary can use the saved sign-in and
+the installed CLI's [quota command](../docs/configuration.md#antigravity-cli-quota).
+If the CLI fails, a usable previous reading appears as stale.
+Direct Cloud Code requests are disabled by default. A product that
 is running but signed out reports its own sign-in error
 instead. For other failures, the extension can show the last cached figures
 until they age out.
@@ -140,7 +140,9 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 | Show desktop widget | off | usage card on the desktop; see [Desktop widget](#desktop-widget) |
 | Providers (widget) | all | comma-separated report ids, e.g. `anthropic,openai`; drawn in this order |
 | Show details (widget) | off | credits and other non-quota rows |
-| Corner | top right | corner of the primary monitor's work area |
+| Layout | tabs | `tabs` shows one provider at a time; `list` stacks every chosen provider, in the order of the providers setting |
+| Monitor | 0 | `0` = primary monitor; `1`, `2`… = that monitor, falling back to the primary one when it is not connected |
+| Corner | top right | corner of the chosen monitor's work area |
 | Horizontal / vertical margin | 32 | distance from that corner, bounded by the monitor's work area |
 | Provider summary | bars and values | Menu and widget. In the menu, choose values only to hide the summary bars; expanded metric bars remain visible. |
 | Show provider icons | on | Menu and widget. In the menu, controls icons beside provider summaries, with a generic fallback for providers without an asset. |
@@ -150,9 +152,13 @@ mkdir -p "$DEST" && cp -r * "$DEST"/      # or: ln -s "$PWD" "$DEST"
 ## Desktop widget
 
 Optional and off by default: switch on **Show desktop widget** in preferences.
-It draws a card on the desktop of the primary monitor with one provider tab,
-a header with refresh and settings buttons, and the provider's metric rows, in
-a denser layout. It works with or without top-bar indicators.
+It draws a card on the desktop of the chosen monitor (**Monitor**, primary by
+default) with the same provider tabs, header, refresh and settings buttons and
+metric rows as the click menu, in a denser layout. **Layout → List** drops the
+tabs and stacks every chosen provider, each with its own header; when they
+do not fit, the list scrolls under the first header. On short work areas the
+card reduces the vertical margin if necessary to leave room for the list.
+It works with or without top-bar indicators.
 
 - It sits above the wallpaper and desktop-icon windows and below every other
   window. Icons under the card cannot be clicked; move it to another corner.

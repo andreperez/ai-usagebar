@@ -52,6 +52,8 @@ pub(crate) const VENDOR_SECRET_ENV_VARS: &[&str] = &[
     "CLINE_API_KEY",
     "DEEPRELAY_API_KEY",
     "MARTLLM_API_KEY",
+    "VENICE_API_KEY",
+    "OPENKODO_API_KEY",
     "EXPLABS_API_KEY",
     "FIREWORKS_API_KEY",
 ];
@@ -219,6 +221,8 @@ pub enum VendorId {
     Droid,
     DeepRelay,
     Mistral,
+    Venice,
+    OpenKodo,
 }
 
 /// How a provider authenticates. Drives what a frontend offers a provider that
@@ -278,6 +282,8 @@ impl VendorId {
             VendorId::Lyceum => "lyceum",
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
+            VendorId::Venice => "venice",
+            VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -323,12 +329,62 @@ impl VendorId {
             VendorId::Lyceum => "Lyceum",
             VendorId::ExperientialLabs => "Experiential Labs",
             VendorId::MartLlm => "MartLLM",
+            VendorId::Venice => "Venice",
+            VendorId::OpenKodo => "OpenKodo",
             VendorId::Fireworks => "Fireworks",
             VendorId::Devin => "Devin",
             VendorId::MuseCode => "Muse Code",
             VendorId::Droid => "Droid",
             VendorId::DeepRelay => "DeepRelay",
             VendorId::Mistral => "Mistral",
+        }
+    }
+
+    /// The provider's brand color, `#rrggbb`, for frontends that tint its mark.
+    /// `None` for a mark that is black or white by design (OpenAI, xAI,
+    /// Cursor, GitHub) and for a vendor whose brand color is not established:
+    /// those marks keep the label color. One table, in Rust, like
+    /// [`display_name`](Self::display_name); a frontend decides how strongly
+    /// to apply it. The match is exhaustive so a new vendor has to decide.
+    pub fn brand_color(self) -> Option<&'static str> {
+        match self {
+            VendorId::Anthropic | VendorId::AnthropicApi => Some("#d97757"),
+            VendorId::Antigravity => Some("#4285f4"),
+            VendorId::Deepseek => Some("#4d6bfe"),
+            VendorId::Kiro => Some("#790ecb"),
+            VendorId::Mistral => Some("#fa520f"),
+            VendorId::Openai
+            | VendorId::Copilot
+            | VendorId::Zai
+            | VendorId::Openrouter
+            | VendorId::Deepinfra
+            | VendorId::Kimi
+            | VendorId::Kilo
+            | VendorId::Novita
+            | VendorId::Synthetic
+            | VendorId::Moonshot
+            | VendorId::Grok
+            | VendorId::Supergrok
+            | VendorId::Grokbot
+            | VendorId::Cursor
+            | VendorId::Minimax
+            | VendorId::NousResearch
+            | VendorId::OpenCodeGo
+            | VendorId::CommandCode
+            | VendorId::Ollama
+            | VendorId::OrcaRouter
+            | VendorId::ModelStudio
+            | VendorId::Lyceum
+            | VendorId::MartLlm
+            | VendorId::ExperientialLabs
+            | VendorId::Fireworks
+            | VendorId::Devin
+            | VendorId::Cline
+            | VendorId::MuseCode
+            | VendorId::Droid
+            | VendorId::DeepRelay
+            | VendorId::Venice
+            | VendorId::OpenKodo => None,
         }
     }
 
@@ -369,6 +425,8 @@ impl VendorId {
             VendorId::Lyceum => VendorId::Lyceum.short_name(),
             VendorId::ExperientialLabs => VendorId::ExperientialLabs.short_name(),
             VendorId::MartLlm => VendorId::MartLlm.short_name(),
+            VendorId::Venice => VendorId::Venice.short_name(),
+            VendorId::OpenKodo => VendorId::OpenKodo.short_name(),
             VendorId::Fireworks => VendorId::Fireworks.short_name(),
             VendorId::Devin => VendorId::Devin.short_name(),
             VendorId::MuseCode => VendorId::MuseCode.short_name(),
@@ -417,6 +475,8 @@ impl VendorId {
             VendorId::Lyceum => "lyc",
             VendorId::ExperientialLabs => "xpl",
             VendorId::MartLlm => "ull",
+            VendorId::Venice => "ven",
+            VendorId::OpenKodo => "okd",
             VendorId::Fireworks => "fwk",
             VendorId::Devin => "dvn",
             VendorId::MuseCode => "msc",
@@ -466,6 +526,8 @@ impl VendorId {
             VendorId::Lyceum => "lyceum",
             VendorId::ExperientialLabs => "explabs",
             VendorId::MartLlm => "martllm",
+            VendorId::Venice => "venice",
+            VendorId::OpenKodo => "openkodo",
             VendorId::Fireworks => "fireworks",
             VendorId::Devin => "devin",
             VendorId::MuseCode => "muse-code",
@@ -508,7 +570,9 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => AuthKind::ApiKey,
+            | VendorId::Mistral
+            | VendorId::Venice
+            | VendorId::OpenKodo => AuthKind::ApiKey,
             // No credential of their own: another local product's session is
             // the login. Antigravity has no credential file at all (the binary
             // probes whichever local server answers), Cursor and Kiro read the
@@ -554,6 +618,8 @@ impl VendorId {
             VendorId::Lyceum => "LYCEUM_API_KEY",
             VendorId::ExperientialLabs => "EXPLABS_API_KEY",
             VendorId::MartLlm => "MARTLLM_API_KEY",
+            VendorId::Venice => "VENICE_API_KEY",
+            VendorId::OpenKodo => "OPENKODO_API_KEY",
             VendorId::Fireworks => "FIREWORKS_API_KEY",
             VendorId::DeepRelay => "DEEPRELAY_API_KEY",
             VendorId::Mistral => "MISTRAL_API_KEY",
@@ -636,7 +702,9 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => "Add an API key in Settings, then Refresh.",
+            | VendorId::Mistral
+            | VendorId::Venice
+            | VendorId::OpenKodo => "Add an API key in Settings, then Refresh.",
         }
     }
 
@@ -680,13 +748,15 @@ impl VendorId {
             | VendorId::MartLlm
             | VendorId::Fireworks
             | VendorId::DeepRelay
-            | VendorId::Mistral => "",
+            | VendorId::Mistral
+            | VendorId::Venice
+            | VendorId::OpenKodo => "",
         }
     }
 
     /// Whether first-run detection may enable this provider from local
-    /// credentials. Devin, Muse Code, Droid, Mistral and Fireworks stay opt-in
-    /// even when a credential is findable.
+    /// credentials. Devin, Muse Code, Droid, Mistral, Fireworks, Venice and OpenKodo
+    /// stay opt-in even when a credential is findable.
     pub const fn auto_detectable(self) -> bool {
         !matches!(
             self,
@@ -695,6 +765,8 @@ impl VendorId {
                 | VendorId::Droid
                 | VendorId::Mistral
                 | VendorId::Fireworks
+                | VendorId::Venice
+                | VendorId::OpenKodo
         )
     }
 
@@ -736,6 +808,8 @@ impl VendorId {
             VendorId::Droid,
             VendorId::DeepRelay,
             VendorId::Mistral,
+            VendorId::Venice,
+            VendorId::OpenKodo,
         ]
     }
 
@@ -780,6 +854,26 @@ impl RenderOpts {
 
 #[cfg(test)]
 mod tests {
+    /// A brand color is a plain `#rrggbb` a frontend can hand to CSS, QML or
+    /// Swift unchanged: lowercase, no alpha, no names.
+    #[test]
+    fn every_brand_color_is_a_lowercase_hex_triplet() {
+        for vendor in VendorId::all() {
+            if let Some(color) = vendor.brand_color() {
+                assert_eq!(color.len(), 7, "{vendor:?}: {color}");
+                assert!(color.starts_with('#'), "{vendor:?}: {color}");
+                assert!(
+                    color[1..]
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                    "{vendor:?}: {color}"
+                );
+            }
+        }
+        assert_eq!(VendorId::Anthropic.brand_color(), Some("#d97757"));
+        assert_eq!(VendorId::Openai.brand_color(), None);
+    }
+
     use super::*;
 
     #[test]

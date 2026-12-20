@@ -66,7 +66,7 @@ for (const locale of Array.from(i18n.SUPPORTED)) {
 }
 
 // LABELS drifted where MESSAGES could not: the check here used to assert that
-// a single key existed, so ko shipped without "Gemini" and "Claude & GPT OSS"
+// a single key existed, so ko shipped without the Antigravity pool labels
 // and fell back to English for them (#381). Same contract as MESSAGES now.
 const enLabelKeys = Object.keys(i18n.LABELS.en).sort();
 for (const locale of Array.from(i18n.SUPPORTED)) {
@@ -80,6 +80,9 @@ for (const locale of Array.from(i18n.SUPPORTED)) {
     assert.equal(typeof value, 'string', `${locale}.LABELS.${key} type`);
     assert.ok(value.trim().length > 0, `${locale}.LABELS.${key} empty`);
   }
+  const label = i18n.t(locale, 'pool.antigravity_third_party');
+  assert.equal(i18n.displayLabel(locale, 'Third-party models'), label);
+  assert.equal(i18n.t(locale, 'tip.pool_third_party', {percent: 12}), label + ' · 12%');
 }
 
 assert.equal(i18n.normalizeLocaleTag('auto'), 'auto');
@@ -326,18 +329,20 @@ assert.match(barWidgetSource, /Model\.chipHitGaps\(index,\s*chipRepeater\.count,
 // added to the widget's width a second time.
 assert.match(barWidgetSource, /fixedWidth:\s*root\.bar\s*&&\s*root\.bar\.vertical\s*\?\s*-1\s*:\s*chipRow\.implicitWidth\n/);
 assert.match(barWidgetSource, /height:\s*button\.height/);
+assert.match(barWidgetSource, /id:\s*providerSlot\s*\n\s*width:\s*chipStrip\.implicitWidth\s*\n\s*height:\s*button\.height/, 'provider slot height must not bind back to chipRow.height');
 assert.match(barWidgetSource, /width:\s*chipContent\.implicitWidth\s*\+\s*hitGaps\.left\s*\+\s*hitGaps\.right/);
 assert.match(barWidgetSource, /x:\s*chipHit\.hitGaps\.left/);
 // While the panel is open the chips it is not showing step back, so the bar
 // says which entry the panel belongs to. The placeholders for a lone, vertical
 // or empty bar carry no id, so they never dim, and the click column above the
 // content keeps full opacity.
-assert.match(barWidgetSource, /opacity:\s*root\.opened\s*&&\s*root\.panelItem\s*&&\s*modelData\.id\s*\n\s*&&\s*modelData\.id\s*!==\s*root\.panelItem\.selectedEntryId\s*\?\s*0\.45\s*:\s*1/);
+assert.match(barWidgetSource, /opacity:\s*root\.opened\s*&&\s*root\.panelItem\s*&&\s*chipId\s*\n\s*&&\s*chipId\s*!==\s*root\.panelItem\.selectedEntryId\s*\?\s*0\.45\s*:\s*1/);
 assert.match(barWidgetSource, /Behavior on opacity\s*\{\s*\n\s*NumberAnimation\s*\{\s*duration:\s*140/);
 // The chip row's own spacing is the whole gap between the brand mark and its
 // value; a spacer item there gets that spacing on both sides, so the icon sits
 // nearer the previous chip's value than its own.
-assert.match(barWidgetSource, /id:\s*chipContent[\s\S]*?spacing:\s*Style\.space\(4\)/);
+assert.match(barWidgetSource, /component ChipContent: Row \{[\s\S]*?spacing:\s*Style\.space\(4\)/);
+assert.match(barWidgetSource, /id:\s*chipContent\s*\n\s*x:\s*chipHit\.hitGaps\.left\s*\n\s*anchors\.verticalCenter:\s*parent\.verticalCenter\s*\n\s*chip:\s*chipHit\.chip/);
 assert.doesNotMatch(barWidgetSource, /BrandMark\s*\{[^}]*\}\s*\n\s*Item\s*\{/);
 assert.match(barWidgetSource, /function\s+triggerPress\s*\(buttonCode\)/);
 assert.match(barWidgetSource, /root\.panelItem\.openEntry\(chipHit\.chip\.id\s*\|\|\s*""\)/);
@@ -347,6 +352,24 @@ assert.match(barWidgetSource, /text:\s*root\.urgentPriority\s*\?\s*"󰀦"\s*:\s*
 assert.doesNotMatch(barWidgetSource, /\bIpcHandler\s*\{/);
 
 const panelSource = fs.readFileSync(new URL('./Panel.qml', import.meta.url), 'utf8');
+// The pool row needs a real choice: a lone pool is not a toggle.
+assert.match(panelSource, /id:\s*cursorPoolToggles\s*\n\s*visible:[^\n]*\n\s*&&\s*root\.providerPoolButtons\(\)\.length\s*>=\s*2/);
+// Brand colours: opt-in; a severity tint wins, brand only replaces plain foreground.
+assert.match(panelSource, /Model\.booleanSetting\(setting\("brandColors",\s*false\),\s*false\)/);
+assert.match(panelSource, /persistWidgetSettings\(\{\s*brandColors:\s*next\s*\}\)/);
+assert.match(barWidgetSource, /return warned \? base : root\.panelItem\.brandTint\(chip\.brandColor, base\)/);
+assert.match(fs.readFileSync(new URL('./SettingsView.qml', import.meta.url), 'utf8'), /signal\s+brandColorsRequested\(bool\s+enabled\)/);
+{
+  const norm = e => model.parseReport(JSON.stringify({ entries: [Object.assign({ id: 'anthropic', status: 'ready' }, e)] })).entries[0].brandColor;
+  assert.equal(norm({ brand_color: '#d97757' }), '#d97757');
+  assert.equal(norm({ brand_color: '#D97757' }), '#d97757');
+  for (const bad of ['red', '#fff', 'javascript:alert(1)', '#d977577', '#gggggg', 7, null]) assert.equal(norm({ brand_color: bad }), '');
+  assert.equal(norm({}), '');
+  const mix = model.blendBrandColor('#ff0000', 0, 1, 0);
+  assert.ok(Math.abs(mix.r - 0.8) < 1e-9 && Math.abs(mix.g - 0.2) < 1e-9 && Math.abs(mix.b) < 1e-9);
+  assert.equal(model.blendBrandColor('red', 1, 1, 1), null);
+  assert.ok(Math.abs(model.blendBrandColor('#000000', 1, 1, 1).r - 0.2) < 1e-9);
+}
 assert.match(panelSource, /^Panel\s*\{/m);
 assert.match(panelSource, /property\s+var\s+anchorItem:\s*null/);
 assert.match(panelSource, /property\s+var\s+hostWidget:\s*null/);
@@ -423,8 +446,8 @@ assert.ok(
 // The panel brand mark colour-codes by the summary severity only when the
 // toggle is on; off, it keeps the classic binary foreground vs urgent when
 // the worst pool is critical.
-assert.match(panelSource, /foreground:\s*root\.colorCodeUsage\s*\n\s*\?\s*root\.severityColorOf\(root\.summary\.severity\s*\|\|\s*""\)/);
-assert.match(panelSource, /\(\(root\.summary\.severity\s*\|\|\s*""\)\s*===\s*"critical"\s*\n\s*\?\s*root\.urgent\s*:\s*root\.foreground\)/);
+assert.match(panelSource, /foreground:\s*root\.colorCodeUsage\s*\n\s*\?\s*\(\(root\.summary\.severity\s*\|\|\s*""\)\s*!==\s*""\s*\n\s*\?\s*root\.severityColorOf\(root\.summary\.severity\)/);
+assert.match(panelSource, /\(\(root\.summary\.severity\s*\|\|\s*""\)\s*===\s*"critical"\s*\n\s*\?\s*root\.urgent\s*\n\s*:\s*root\.brandTint\(/);
 assert.doesNotMatch(panelSource, /BrandMark[\s\S]*foreground:\s*root\.alarming\s*\?/m);
 const brandMarkSource = fs.readFileSync(new URL('./BrandMark.qml', import.meta.url), 'utf8');
 assert.match(brandMarkSource, /icons\/" \+ root\.brand/);
@@ -614,6 +637,20 @@ assert.equal(model.preferredEntryId(openRouterAccounts, 'openrouter', 'openroute
 assert.equal(model.preferredEntryId(openRouterAccounts, 'openrouter', 'openrouter@missing'),
   'openrouter@work');
 
+// Distinct labels may differ only in case. The first case-insensitive match
+// must not displace a later exact match on selection or settings reload.
+const mixedCaseAccounts = model.parseReport(JSON.stringify({entries: [
+  {id: 'openrouter@Work', sections: [{type: 'metric', label: 'Spend', percent: 2}]},
+  {id: 'openrouter@work', sections: [{type: 'metric', label: 'Spend', percent: 93}]}
+]})).entries;
+assert.deepEqual(Array.from(model.filteredEntries(mixedCaseAccounts, 'openrouter@work'),
+  entry => entry.id), ['openrouter@work']);
+assert.equal(model.preferredEntryId(mixedCaseAccounts, 'openrouter', 'openrouter@work'),
+  'openrouter@work');
+assert.equal(model.preferredEntryId(mixedCaseAccounts, 'openrouter@work'), 'openrouter@work');
+assert.equal(model.filteredEntries(mixedCaseAccounts, 'openrouter').length, 2);
+assert.equal(model.filteredEntries(openRouterAccounts, 'OPENROUTER@WORK')[0].id, 'openrouter@work');
+
 const priorWidgetSettings = {
   provider: '', refreshIntervalSec: 90, futureSetting: {keep: true}, id: 'stale-id'
 };
@@ -707,6 +744,13 @@ assert.doesNotMatch(droidMark, /<(?:script|image|foreignObject|use)\b|\bhref\s*=
 assert.equal(model.brandIconFile({id: 'zai'}), 'zhipu.svg');
 assert.equal(model.brandIconFile({id: 'kimi'}), 'kimi.svg');
 assert.equal(model.brandIconFile({id: 'opencode-go'}), 'opencode.svg');
+assert.equal(model.brandIconFile({id: 'openkodo'}), 'openkodo.svg');
+assert.equal(model.brandIconFile({id: 'openkodo@work'}), 'openkodo.svg');
+const openkodoMark = fs.readFileSync(new URL('./icons/openkodo.svg', import.meta.url), 'utf8');
+// White source artwork is needed for BrandMark's runtime colorization.
+assert.match(openkodoMark, /<svg\b[^>]*\bfill="#ffffff"/);
+assert.match(openkodoMark, /\bstroke="#ffffff"/);
+assert.doesNotMatch(openkodoMark, /currentColor|<(?:script|image|foreignObject|use)\b|\bhref\s*=|\bon\w+\s*=/i);
 assert.equal(model.brandIconFile({id: 'ollama'}), 'ollama.svg');
 assert.equal(model.brandIconFile({id: 'ollama@work'}), 'ollama.svg');
 assert.equal(model.brandIconFile({id: 'custom:ollama', brand: 'ollama'}), 'ollama.svg');
@@ -774,7 +818,7 @@ assert.equal(model.brandIconFile({id: 'anthropic', brand: 'openai'}), 'openai.sv
 const slugs = [
   'anthropic', 'anthropic_api', 'openai', 'copilot', 'zai', 'openrouter',
   'deepseek', 'kimi', 'kilo', 'novita', 'moonshot', 'grok', 'supergrok', 'grokbot',
-  'antigravity', 'cursor', 'minimax', 'kiro', 'nous', 'opencode-go', 'lyceum', 'commandcode', 'devin', 'ollama', 'orcarouter', 'muse-code', 'droid', 'mistral'
+  'antigravity', 'cursor', 'minimax', 'kiro', 'nous', 'opencode-go', 'lyceum', 'commandcode', 'devin', 'ollama', 'orcarouter', 'muse-code', 'droid', 'mistral', 'openkodo'
 ];
 const byMark = {};
 for (const slug of slugs) {
@@ -1885,13 +1929,13 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
     {type: 'spacer'},
     {type: 'metric', label: 'Gemini', percent: 0, window_secs: 18000},
     {type: 'spacer'},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 4, window_secs: 18000},
+    {type: 'metric', label: 'Third-party models', percent: 4, window_secs: 18000},
     {type: 'spacer'},
     {type: 'text', label: 'Weekly', value: ''},
     {type: 'spacer'},
     {type: 'metric', label: 'Gemini', percent: 6, window_secs: 604800},
     {type: 'spacer'},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 2, window_secs: 604800},
+    {type: 'metric', label: 'Third-party models', percent: 2, window_secs: 604800},
     {type: 'spacer'},
     {type: 'text', label: 'Source', value: 'local'}
   ]}]})).entries[0];
@@ -1899,20 +1943,20 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
   assert.deepEqual(Array.from(model.metricKeys(agy), item => item && item.key),
     [null, null, null, 'Session / Gemini', null, 'Session / Claude & GPT OSS', null, null, null, 'Weekly / Gemini', null, 'Weekly / Claude & GPT OSS', null, null]);
   const shown = (hidden) => brief(model.visibleEntry(agy, hidden));
-  const FULL = '_ t:Session _ m:Gemini _ m:Claude & GPT OSS _ t:Weekly _ m:Gemini _ m:Claude & GPT OSS _ t:Source';
+  const FULL = '_ t:Session _ m:Gemini _ m:Third-party models _ t:Weekly _ m:Gemini _ m:Third-party models _ t:Source';
   assert.equal(shown([]), FULL);
   assert.equal(shown(['Weekly / Gemini']),
-    '_ t:Session _ m:Gemini _ m:Claude & GPT OSS _ t:Weekly _ m:Claude & GPT OSS _ t:Source',
+    '_ t:Session _ m:Gemini _ m:Third-party models _ t:Weekly _ m:Third-party models _ t:Source',
     'hiding one of two same-labelled rows hides only that one, with the spacer that led it');
   assert.equal(shown(['Session / Gemini', 'Session / Claude & GPT OSS']),
-    '_ t:Weekly _ m:Gemini _ m:Claude & GPT OSS _ t:Source',
+    '_ t:Weekly _ m:Gemini _ m:Third-party models _ t:Source',
     'a heading with no metric left goes with its spacers, leaving no gap');
   assert.equal(shown(['Weekly / Gemini', 'Weekly / Claude & GPT OSS']),
-    '_ t:Session _ m:Gemini _ m:Claude & GPT OSS _ t:Source', 'and the Source row stays');
+    '_ t:Session _ m:Gemini _ m:Third-party models _ t:Source', 'and the Source row stays');
   const flags = (over = {}) => Object.assign({gemini: true, third_party: true}, over);
   const poolRows = (over = {}) => brief(model.panelEntry(agy, {}, {}, flags(over)));
   assert.equal(poolRows(), FULL);
-  assert.equal(poolRows({gemini: false}), '_ t:Session _ m:Claude & GPT OSS _ t:Weekly _ m:Claude & GPT OSS _ t:Source');
+  assert.equal(poolRows({gemini: false}), '_ t:Session _ m:Third-party models _ t:Weekly _ m:Third-party models _ t:Source');
   assert.equal(poolRows({third_party: false}), '_ t:Session _ m:Gemini _ t:Weekly _ m:Gemini _ t:Source');
   const toggledPools = model.toggleAntigravityPool({gemini: false, third_party: false}, 'gemini');
   assert.equal(toggledPools.gemini, true);
@@ -1935,8 +1979,14 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
   assert.equal(model.canToggleMetric(agy, noWeekly, 'window:weekly'), true);
   assert.deepEqual(Object.keys(model.toggleMetricChoice(noWeekly, agy, 'window:weekly')), [], 'switching it back clears the list');
   const sessionOnly = model.panelEntry(agy, noWeekly, {}, flags());
-  assert.equal(brief(sessionOnly), '_ t:Session _ m:Gemini _ m:Claude & GPT OSS _ t:Source', 'a hidden window leaves no stacked spacers');
+  assert.equal(brief(sessionOnly), '_ t:Session _ m:Gemini _ m:Third-party models _ t:Source', 'a hidden window leaves no stacked spacers');
   assert.equal(model.headline(sessionOnly).text, '0% · 4%', 'and the bar no longer reads it');
+  assert.equal(model.headline(agy).tooltip, 'Gemini · 6%\nThird-party models · 4%');
+  const legacyReport = JSON.stringify({entries: [agy]}).replaceAll('Third-party models', 'Claude & GPT OSS');
+  const legacyAgy = model.parseReport(legacyReport).entries[0];
+  assert.equal(brief(legacyAgy), FULL, 'an older binary still shows the new label');
+  assert.equal(brief(model.panelEntry(legacyAgy, noWeekly, {}, flags())), brief(sessionOnly),
+    'saved window settings apply to both old and new reports');
   const twice = model.parseReport(JSON.stringify({entries: [{id: 'x', sections: [
     {type: 'metric', label: 'Pool', percent: 1},
     {type: 'metric', label: 'Pool', percent: 2}
@@ -1949,11 +1999,11 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
     {type: 'text', label: 'Weekly', value: ''},
     {type: 'metric', label: 'Gemini', percent: 20, window_secs: 604800},
     {type: 'metric', label: 'Gemini 4 Argon', percent: 90, window_secs: 604800},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 30, window_secs: 604800}
+    {type: 'metric', label: 'Third-party models', percent: 30, window_secs: 604800}
   ]}]})).entries[0];
   assert.deepEqual({...model.antigravityPoolPresence(argon)}, {gemini: true, third_party: true});
   const geminiHidden = model.panelEntry(argon, {}, {}, {gemini: false, third_party: true});
-  assert.deepEqual(Array.from(geminiHidden.sections, row => row.label), ['Weekly', 'Claude & GPT OSS'],
+  assert.deepEqual(Array.from(geminiHidden.sections, row => row.label), ['Weekly', 'Third-party models'],
     'the Gemini switch hides both shared and per-model Gemini quota');
   assert.equal(model.antigravityDualHeadline(argon, {gemini: true, third_party: true}, 'used', 'weekly').text, '90% · 30%',
     'the Gemini headline includes the worst per-model quota');
@@ -1967,7 +2017,7 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
     {type: 'spacer'},
     {type: 'text', label: 'Weekly', value: ''},
     {type: 'metric', label: 'Gemini', percent: 20, window_secs: 604800},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 95, window_secs: 604800}
+    {type: 'metric', label: 'Third-party models', percent: 95, window_secs: 604800}
   ]}]})).entries[0];
   const noWeekly = model.toggleMetricChoice({}, partial, 'window:weekly');
   const geminiOff = {gemini: false, third_party: true};
@@ -2031,7 +2081,7 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
     {type: 'text', label: 'Weekly', value: ''},
     {type: 'spacer'},
     {type: 'metric', label: 'Gemini', percent: 2, window_secs: 604800},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 3, window_secs: 604800}
+    {type: 'metric', label: 'Third-party models', percent: 3, window_secs: 604800}
   ]}]})).entries[0];
   const crowded = {antigravity: Array.from({length: 31}, (_, i) => 'old ' + i)};
   const row = (hidden) => Array.from(model.metricChoices(real, hidden), item => `${item.key}|${item.checked}|${item.canToggle}`);
@@ -2076,10 +2126,10 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
     {type: 'spacer'},
     {type: 'metric', label: 'Gemini', percent: 2, window_secs: 604800},
     {type: 'spacer'},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 3, window_secs: 604800}
+    {type: 'metric', label: 'Third-party models', percent: 3, window_secs: 604800}
   ]}]})).entries[0];
   const geminiOff = model.panelEntry(lopsided, {}, {}, {gemini: false, third_party: true});
-  assert.equal(brief(geminiOff), '_ t:Weekly _ m:Claude & GPT OSS', 'a window left with no pool loses its heading too');
+  assert.equal(brief(geminiOff), '_ t:Weekly _ m:Third-party models', 'a window left with no pool loses its heading too');
   const noWeekly = model.toggleMetricChoice({}, lopsided, 'window:weekly');
   assert.equal(model.antigravityPoolPresence(model.windowEntry(lopsided, noWeekly)).third_party, false,
     'a pool that only lives in a hidden window gets no button');
@@ -2138,10 +2188,10 @@ const zaiReport = (mcpPercent) => model.parseReport(JSON.stringify({entries: [{
   const agy = model.parseReport(JSON.stringify({entries: [{id: 'antigravity', sections: [
     {type: 'text', label: 'Session', value: ''},
     {type: 'metric', label: 'Gemini', percent: 10},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 20},
+    {type: 'metric', label: 'Third-party models', percent: 20},
     {type: 'text', label: 'Weekly', value: ''},
     {type: 'metric', label: 'Gemini', percent: 90},
-    {type: 'metric', label: 'Claude & GPT OSS', percent: 30}
+    {type: 'metric', label: 'Third-party models', percent: 30}
   ]}]})).entries[0];
   const on = {gemini: true, third_party: true};
   const hiddenWeeklyGemini = model.panelEntry(agy, {antigravity: ['Weekly / Gemini']}, {}, on);
@@ -2250,7 +2300,7 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(settingsForm, /Keys\.onEscapePressed:\s*closeRequested\(\)/);
   assert.match(panel, /labelOnly:\s*chip\.labelOnly/);
   assert.match(panel, /if \(showProvider \|\| chip\.labelOnly === true\)/);
-  assert.match(barWidgetSource, /visible:\s*chipHit\.chip\.labelOnly !== true/);
+  assert.match(barWidgetSource, /visible:\s*!content\.labelOnly/);
   assert.match(settingsForm, /signal showAsRequested\(string value\)/);
   assert.match(settingsForm, /modelData\.labelKey !== ""\s*\? root\.tr\(modelData\.labelKey\)/, 'window rows are worded in the UI language');
   assert.match(settingsForm, /signal metricToggleRequested\(string entryId, string key\)/);
@@ -2262,13 +2312,13 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(panel, /persistWidgetSettings\(\{\s*brandIcons:\s*next\s*\}\)/);
   assert.match(panel, /brand: root\.priorityOpen \|\| root\.settingsOpen \|\| !root\.brandIcons \? "" : Model\.brandIconFile\(root\.entry\)/);
   assert.match(settingsForm, /signal brandIconsRequested\(bool enabled\)/);
-  const displayKeys = ['showValue', 'brandIcons', 'tabNames', 'showProvider', 'colorCodeUsage', 'paceMarker', 'showAll'];
-  assert.deepEqual(displayKeys.map(key => manifest.barWidget.defaults[key]), [true, true, false, false, false, true, false]);
+  const displayKeys = ['showValue', 'brandIcons', 'tabNames', 'showProvider', 'colorCodeUsage', 'brandColors', 'paceMarker', 'showAll'];
+  assert.deepEqual(displayKeys.map(key => manifest.barWidget.defaults[key]), [true, true, false, false, false, false, true, false]);
   assert.deepEqual(manifest.barWidget.schema.filter(row => displayKeys.includes(row.key)).map(row => row.key), displayKeys);
-  assert.deepEqual(manifest.barWidget.schema.filter(row => displayKeys.includes(row.key)).map(row => row.defaultValue), [true, true, false, false, false, true, false]);
+  assert.deepEqual(manifest.barWidget.schema.filter(row => displayKeys.includes(row.key)).map(row => row.defaultValue), [true, true, false, false, false, false, true, false]);
   assert.deepEqual(
     Array.from(settingsForm.matchAll(/label: root\.tr\("toggle\.(\w+)"\)/g), match => match[1]),
-    ['show_value', 'brand_icons', 'tab_names', 'show_provider', 'color_code', 'pace_marker', 'show_all']);
+    ['show_value', 'brand_icons', 'tab_names', 'show_provider', 'color_code', 'brand_colors', 'pace_marker', 'show_all']);
   assert.match(settingsForm, /signal tabNamesRequested\(bool enabled\)/);
   // Without logos the names always show, so the switch is locked on.
   assert.match(settingsForm, /checked: root\.tabNames \|\| !root\.brandIcons\s*foreground[\s\S]*?enabled: root\.brandIcons && !root\.saving/);
@@ -2312,6 +2362,37 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.equal(model.adjacentBarEntryId(bar, 'a', 0), '');
   assert.equal(model.adjacentBarEntryId(null, 'a', 1), '');
 
+  // Feed a sequence of [pixelX, pixelY, angleX, angleY] events through the
+  // reducer, as the bar does, and collect the provider steps it takes.
+  const wheelSteps = (events, state = {}) => events.map(([px, py, ax, ay]) => {
+    state = model.barWheelStep(state, px, py, ax, ay);
+    return state.step;
+  }).filter(step => step !== 0);
+  // A mouse notch is one step; wheel down (negative) is next, as in the
+  // shell's Workspaces and media widgets.
+  assert.deepEqual(wheelSteps([[0, 0, 0, -120]]), [1]);
+  assert.deepEqual(wheelSteps([[0, 0, 0, 120]]), [-1]);
+  assert.deepEqual(wheelSteps([[0, 0, 0, -120], [0, 0, 0, -120], [0, 0, 0, -120]]), [1, 1, 1],
+    'a fast spin moves once per notch, not once per burst');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -40], [0, 0, 0, -40], [0, 0, 0, -40]]), [1],
+    'high-resolution wheels add up to a notch');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -480]]), [1], 'a scaled notch still moves once');
+  assert.deepEqual(wheelSteps([[0, 0, 0, -60], [0, 0, 0, 60]]), [], 'a reversal starts over');
+  // A two-finger swipe steps once on either axis, whatever its length.
+  const swipe = (dx, dy) => Array.from({length: 30}, () => [dx, dy, dx * 8, dy * 8]);
+  assert.deepEqual(wheelSteps(swipe(0, -3)), [1]);
+  assert.deepEqual(wheelSteps(swipe(0, 3)), [-1]);
+  assert.deepEqual(wheelSteps(swipe(-3, 1)), [1], 'the dominant axis decides');
+  assert.deepEqual(wheelSteps(swipe(3, -1)), [-1]);
+  assert.deepEqual(wheelSteps([[0, -5, 0, 0], [0, -5, 0, 0]]), [], 'below 12 px nothing moves');
+  // Once the gesture settles (the bar resets the state), the next swipe steps.
+  const latched = model.barWheelStep({}, 0, -20, 0, 0);
+  assert.equal(latched.step, 1);
+  assert.equal(model.barWheelStep(latched, 0, -20, 0, 0).step, 0);
+  assert.equal(model.barWheelStep({}, 0, -20, 0, 0).step, 1);
+  assert.equal(model.barWheelStep({}, NaN, 0, 0, 0).step, 0);
+  assert.equal(model.barWheelStep({}, 0, 0, 0, 0).step, 0);
+  assert.equal(model.barWheelStep(null, 0, 0, 0, -120).step, 1);
 }
 
 {
@@ -2326,8 +2407,30 @@ assert.equal(model.cursorPoolOf(null), '');
   assert.match(panel, /function selectAdjacentBarEntry\(delta\)/);
   assert.match(panel, /Model\.adjacentBarEntryId\(barEntries, selectedEntryId, delta\)/);
   assert.match(panel, /selectEntry\(root\.entryIndex \+ dx\)/, 'panel keys still walk every tab');
-  assert.match(barWidgetSource, /function nextEntry\(\) \{\n\s*if \(panelItem\) panelItem\.selectAdjacentBarEntry\(1\)/);
-  assert.match(barWidgetSource, /selectAdjacentBarEntry\(delta < 0 \? 1 : -1\)/);
+  assert.match(barWidgetSource, /function stepEntry\(direction\) \{\s*if \(!panelItem \|\| !direction\) return\s*var dir = direction > 0 \? 1 : -1\s*pendingStepDirection = dir\s*pendingStepAt = Date\.now\(\)\s*panelItem\.selectAdjacentBarEntry\(dir\)/);
+  assert.match(barWidgetSource, /function nextEntry\(\) \{\s*root\.stepEntry\(1\)/);
+  assert.match(barWidgetSource, /function handleEntryWheel\(wheel\)/);
+  assert.match(barWidgetSource, /root\.entryWheel = Model\.barWheelStep\(root\.entryWheel, wheel\.pixelDelta\.x,\s*wheel\.pixelDelta\.y, wheel\.angleDelta\.x, wheel\.angleDelta\.y\)/);
+  assert.match(barWidgetSource, /if \(root\.entryWheel\.step !== 0\) root\.stepEntry\(root\.entryWheel\.step\)/);
+  assert.match(barWidgetSource, /onTriggered: root\.entryWheel = \(\{\}\)/);
+  assert.doesNotMatch(barWidgetSource, /wheel\.inverted/, 'direction follows the shell widgets, not the finger');
+  assert.doesNotMatch(barWidgetSource, /selectAdjacentBarEntry\(1\)/);
+  // Chip switch transition matches the hardware monitor carousel: departing
+  // chip slides out (110 ms) while fading (85 ms), incoming slides in with
+  // OutBack overshoot (210 ms) while fading (130 ms), only for one horizontal
+  // chip, with the departing chip mirrored as an overlay.
+  assert.match(barWidgetSource, /function startChipSwitch\(chip, direction\) \{\s*var dir = direction > 0 \? 1 : -1\s*var span = Math\.max\(button\.width, chipRow\.implicitWidth, 48\)/);
+  assert.match(barWidgetSource, /departingChip = chip\s*\n\s*incomingChipOffset = -dir \* span\s*\n\s*outgoingChipOffset = 0\s*\n\s*outgoingChipTarget = dir \* span\s*\n\s*incomingChipOpacity = 0\s*\n\s*outgoingChipOpacity = 1\s*\n\s*chipSwitch\.restart\(\)/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "incomingChipOffset"\s*\n\s*to: 0\s*\n\s*duration: 210\s*\n\s*easing\.type: Easing\.OutBack\s*\n\s*easing\.overshoot: 0\.8/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "incomingChipOpacity"\s*\n\s*to: 1\s*\n\s*duration: 130\s*\n\s*easing\.type: Easing\.OutCubic/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "outgoingChipOffset"\s*\n\s*to: root\.outgoingChipTarget\s*\n\s*duration: 110\s*\n\s*easing\.type: Easing\.OutCubic/);
+  assert.match(barWidgetSource, /NumberAnimation \{\s*\n\s*target: root\s*\n\s*property: "outgoingChipOpacity"\s*\n\s*to: 0\s*\n\s*duration: 85\s*\n\s*\}/);
+  assert.match(barWidgetSource, /function canAnimateChipSwitch\(previous, next\) \{\s*if \(!previous \|\| !next \|\| previous\.length !== 1 \|\| next\.length !== 1\) return false\s*if \(root\.bar && root\.bar\.vertical\) return false/);
+  assert.match(barWidgetSource, /onBarChipListChanged: root\.handleBarChipsChanged\(\)/);
+  assert.match(barWidgetSource, /id: departingChipView\s*\n\s*visible: root\.departingChip !== null\s*\n\s*anchors\.centerIn: parent\s*\n\s*chip: root\.departingChip\s*\n\s*opacity: root\.departingChip !== null \? root\.outgoingChipOpacity : 0\s*\n\s*transform: Translate \{ x: root\.outgoingChipOffset \}/);
+  assert.match(barWidgetSource, /onFinished: root\.departingChip = null/);
+  assert.match(barWidgetSource, /acceptedButtons:\s*Qt\.NoButton\s*\n\s*onWheel:\s*function\(wheel\)\s*\{\s*wheel\.accepted = root\.handleEntryWheel\(wheel\)/);
+  assert.doesNotMatch(barWidgetSource, /onWheelMoved:/, 'the overlay owns the wheel so a swipe cannot step twice');
   assert.doesNotMatch(barWidgetSource, /selectEntry\(/);
   const chips=model.barChips([],null,true,true,true,false,false,false,'auto','used',true);
   assert.equal(chips.length,1,'all hidden retains a generic clickable icon');

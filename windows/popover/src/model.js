@@ -153,6 +153,11 @@ function normalizeAccent(value) {
   return { light: value.light.toLowerCase(), dark: value.dark.toLowerCase() };
 }
 
+/** A complete `#rrggbb`, lowercased, or "" — never a CSS keyword or expression. */
+export function hexColor(value) {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "";
+}
+
 const OMARCHY_COLORS = [
   "background", "dark_background", "darker_background", "lighter_background",
   "foreground", "dark_foreground", "light_foreground", "bright_foreground",
@@ -488,6 +493,9 @@ function normalizeEntry(raw) {
     signIn: clean(raw.sign_in, 200),
     // A `[[custom]]` provider can name the built-in it mirrors; its mark follows.
     brand: clean(raw.brand, 64),
+    // The brand's own color for its mark, `#rrggbb` from VendorId::brand_color;
+    // "" for a black-or-white mark and for anything that is not a plain hex.
+    brandColor: hexColor(raw.brand_color),
     // Wall-clock ms of the payload on screen; 0 when the report has none.
     fetchedAt: Date.parse(clean(raw.fetched_at, 64)) || 0,
     incident: normalizeIncident(raw.incident),
@@ -684,10 +692,12 @@ function percentHeadline(row, showAs) {
   return row.leftPercent + "% left";
 }
 
-// Bands of the bar color on what is left of the window, used while there is no
-// pace projection yet (the first stretch of a window): red under 20%, yellow
-// under 50%, blue otherwise.
-const METER_RED_BELOW_LEFT = 20;
+// Bands of the bar color on what is left of the window. Under 20% left the bar
+// turns orange whatever the pace says, so the end of a quota always shows.
+// Without a pace projection yet (the first stretch of a window) the bands
+// decide alone: red under 10%, orange under 20%, yellow under 50%, else green.
+const METER_RED_BELOW_LEFT = 10;
+const METER_ORANGE_BELOW_LEFT = 20;
 const METER_YELLOW_BELOW_LEFT = 50;
 
 // Tolerance around the pace line. The tick is the ideal; landing a little over
@@ -730,21 +740,23 @@ export function paceVerdict(pace, leftPercent) {
 }
 
 /**
- * Bar color: the pace verdict when there is one (blue calm, yellow over, red
- * critical), how much is left when there is not, red once spent. The same in
+ * Bar color, quietest when all is well: green within the pace, yellow over
+ * it, orange under 20% left, red when it runs out before the reset or is
+ * spent. Without a pace projection the left-percent bands decide. The same in
  * Left and Used mode.
+ * @returns {"green"|"yellow"|"orange"|"red"}
  */
 export function meterColor(leftPercent, pace, spent) {
   if (spent) return "red";
   const verdict = paceVerdict(pace, leftPercent);
   if (verdict === "critical") return "red";
-  if (verdict === "over") return "yellow";
-  if (verdict === "calm") return "blue";
   const left = Number(leftPercent);
-  if (!Number.isFinite(left)) return "blue";
-  if (left < METER_RED_BELOW_LEFT) return "red";
-  if (left < METER_YELLOW_BELOW_LEFT) return "yellow";
-  return "blue";
+  const known = Number.isFinite(left);
+  if (!verdict && known && left < METER_RED_BELOW_LEFT) return "red";
+  if (known && left < METER_ORANGE_BELOW_LEFT) return "orange";
+  if (verdict === "over") return "yellow";
+  if (!verdict && known && left < METER_YELLOW_BELOW_LEFT) return "yellow";
+  return "green";
 }
 
 /**
@@ -1116,6 +1128,7 @@ export function projectCards(payload, nowMs, locale) {
     cards.push({
       id: entry.id,
       icon: providerIconId(entry.brand || entry.id),
+      brandColor: entry.brandColor,
       fetchedAt: entry.fetchedAt,
       title: entry.displayName || entry.shortName || entry.id,
       plan: entry.plan,
@@ -1153,7 +1166,7 @@ function resetCreditsRow(credits) {
 // both follow tests/fixtures/strip_metric_keys.json.
 export function metricRowKey(entryId, label, group) {
   const name = metricLabel(entryId, label);
-  return "metric:" + (group ? name + " (" + group + ")" : name);
+  return canonicalAntigravityRowKey(entryId, "metric:" + (group ? name + " (" + group + ")" : name));
 }
 
 function metricLabel(entryId, label) {
@@ -1176,7 +1189,7 @@ const PROVIDER_LABEL_PREFIX = {
 /**
  * Card-local names: drop well-known window lengths ("Session (5h)" → "Session")
  * and a redundant provider prefix ("Codex weekly" → "Weekly"). Keep
- * Antigravity's "Gemini (Session)" vs "Claude & GPT OSS (Session)".
+ * Antigravity's "Gemini (Session)" vs "Third-party models (Session)".
  */
 export function prettyMetricLabel(entryId, raw, group) {
   let name = String(raw || "").trim();
@@ -1256,9 +1269,21 @@ function isLegacyAnthropicSpendKey(key) {
   return /^(metric|text):(?:Month to date \(through [^)]+\)|Completed daily buckets this month)$/.test(key);
 }
 
+// Layout settings and CLI reports may come from different versions. Normalize
+// only the identity of the renamed pool; labels shown on the card stay intact.
+function canonicalAntigravityRowKey(providerId, key) {
+  if (vendorSlug(providerId) === "antigravity") {
+    if (key === "metric:Claude & GPT OSS (Session)") return "metric:Third-party models (Session)";
+    if (key === "metric:Claude & GPT OSS (Weekly)") return "metric:Third-party models (Weekly)";
+  }
+  return key;
+}
+
 function canonicalStoredRowKey(providerId, key) {
-  if (vendorSlug(providerId) !== "anthropic_api" || !isLegacyAnthropicSpendKey(key)) return key;
-  return key.slice(0, key.indexOf(":")) + ":Spend (mo)";
+  if (vendorSlug(providerId) === "anthropic_api" && isLegacyAnthropicSpendKey(key)) {
+    return key.slice(0, key.indexOf(":")) + ":Spend (mo)";
+  }
+  return canonicalAntigravityRowKey(providerId, key);
 }
 
 function normalizeStoredRowKeys(providerId, raw) {
@@ -2519,6 +2544,61 @@ export function displayShortcut(value, os) {
     .split("+")
     .map((part) => (part === "Win" ? "Cmd" : part === "Alt" ? "Option" : part))
     .join("+");
+}
+
+// The macOS popover's own chords: Cmd+, opens Settings and Cmd+1..9 pick a tab
+// (a zero-based index). Command alone, so Ctrl, Option or Shift is a different
+// chord. Digits match `code` so they survive other layouts (AZERTY's `&` is
+// Digit1); the comma matches `key`, because its position moves between layouts.
+export function popoverShortcut(event, os) {
+  if (os !== "macos" || !event) return null;
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
+  if (event.isComposing || event.repeat) return null;
+  // Navigating away from a focused editor can discard an unsaved value.
+  const active = event.target;
+  if (active?.isContentEditable ||
+      active?.closest?.('input, textarea, select, [role="textbox"], [role="combobox"]')) return null;
+  if (event.key === ",") return "settings";
+  const digit = /^Digit([1-9])$/.exec(event.code || "");
+  return digit ? Number(digit[1]) - 1 : null;
+}
+
+// The digit that selects the tab at `index`; only ⌘1 to ⌘9 exist, and only on macOS.
+export function tabShortcutDigit(index, os) {
+  return os === "macos" && index >= 0 && index <= 8 ? String(index + 1) : "";
+}
+
+// Open Radix surfaces (and the shortcut recorder) own the keyboard; a hover
+// tooltip is deliberately absent, since it never takes keys.
+export const SHORTCUT_BLOCKERS = [
+  '[data-slot="popover-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-sub-content"][data-state="open"]',
+  '[data-slot="select-content"][data-state="open"]',
+  '[data-slot="dialog-content"][data-state="open"]',
+  "[data-recording]",
+].join(", ");
+
+export function shortcutBlocked(root) {
+  return !!root.querySelector(SHORTCUT_BLOCKERS);
+}
+
+// What Escape does in the popover: go back a screen, or close it from the
+// dashboard. Outside the dashboard a listbox or menu keeps its own Escape.
+// During a drag, leave navigation alone and let the sensor cancel the drag.
+// A key it acts on is consumed: on macOS WKWebView hands an Escape the page
+// didn't cancel back to AppKit, which nothing in the host handles, so it beeps.
+export function escapeAction(event, { screen, inMenu, inDrag = false }) {
+  if (event?.key !== "Escape") return null;
+  if (inDrag) {
+    // Prevent the host's default action, without stopping the drag sensor's
+    // keydown listener on the same document.
+    event.preventDefault();
+    return null;
+  }
+  if (inMenu && screen !== "dashboard") return null;
+  event.preventDefault();
+  return screen === "dashboard" ? "close" : "back";
 }
 
 // Collapses "system" into the scheme the OS currently prefers.

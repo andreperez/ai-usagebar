@@ -4,6 +4,7 @@ import {
   accountSwitchFor,
   desktopPreparation,
   formatDuration,
+  hexColor,
   groupDisplayName,
   incidentTone,
   nextUpdateLabel,
@@ -83,6 +84,10 @@ import {
   prettyMetricLabel,
   shortcutFromKeyEvent,
   displayShortcut,
+  popoverShortcut,
+  tabShortcutDigit,
+  shortcutBlocked,
+  escapeAction,
   defaultStars,
   toggleStar,
   metricRowKey,
@@ -657,17 +662,19 @@ assert.equal(updateStatusLabel({ update: null, updateCheckedAt: 0 }, 0, 'es'), '
 
 // --- meterColor --------------------------------------------------------------
 
-// Without a projection the bar reads what is left: blue with room, yellow as
-// it runs down, red near the limit.
-assert.equal(meterColor(100), 'blue');
-assert.equal(meterColor(50), 'blue');
+// Without a projection the bar reads what is left: green with room, yellow as
+// it runs down, orange near the end, red at the limit.
+assert.equal(meterColor(100), 'green');
+assert.equal(meterColor(50), 'green');
 assert.equal(meterColor(49), 'yellow');
 assert.equal(meterColor(20), 'yellow');
-assert.equal(meterColor(19), 'red');
+assert.equal(meterColor(19), 'orange');
+assert.equal(meterColor(10), 'orange');
+assert.equal(meterColor(9), 'red');
 assert.equal(meterColor(0), 'red');
 assert.equal(meterColor(80, null, true), 'red');
-assert.equal(meterColor(undefined), 'blue');
-assert.equal(meterColor(NaN), 'blue');
+assert.equal(meterColor(undefined), 'green');
+assert.equal(meterColor(NaN), 'green');
 // With one, the verdict against the pace line decides: the ratio and the gap
 // between the bar and the tick must both pass their threshold.
 {
@@ -695,7 +702,7 @@ assert.equal(meterColor(NaN), 'blue');
   assert.equal(verdict(66, 50), 'critical'); // 132%, 16 pp
   assert.equal(color(62, 44.6), 'red'); // Codex, ~139%
   assert.equal(color(84, 57.6), 'red'); // Cursor, ~146%
-  assert.equal(color(54, 67.9), 'blue'); // ~80%
+  assert.equal(color(54, 67.9), 'green'); // ~80%
   // Early in a week one whole percent swings the ratio: the gap keeps it calm.
   const early = 100 * 8 / 168; // eight hours into a week, ~4.8%
   assert.equal(verdict(5, early), 'calm'); // ~105%
@@ -706,14 +713,21 @@ assert.equal(meterColor(NaN), 'blue');
   assert.equal(color(10, early), 'yellow');
   assert.equal(verdict(55, early), 'critical'); // heavy burn (>50% spent in 8h) is critical
   assert.equal(color(55, early), 'red');
-  assert.equal(color(7, early), 'blue');
+  assert.equal(color(7, early), 'green');
   // Past 130% but only 3-5 points over the tick is a look, not a run-out.
   assert.equal(verdict(8, early), 'over'); // ~168%, 3.2 pp
   // Nearly spent and over the line is critical whatever the margins...
   assert.equal(verdict(92, 90), 'critical');
   // ...but nearly spent on pace is not a run-out warning.
   assert.equal(verdict(92, 97), 'calm');
-  assert.equal(color(92, 97), 'blue');
+  // On pace or not, under 20% left shows the end coming: orange, never red
+  // while the pace says it lasts, and over pace near the end is orange too.
+  assert.equal(color(92, 97), 'orange');
+  assert.equal(color(81, 85), 'orange'); // calm, 19% left
+  assert.equal(color(80, 85), 'green'); // calm, 20% left
+  assert.equal(verdict(85, 70), 'over');
+  assert.equal(color(85, 70), 'orange'); // over, 15% left
+  assert.equal(color(91, 70), 'red'); // over the line with under 10% left is critical
   assert.equal(paceVerdict(null, 50), null);
   // Notes: only critical warns of a run-out; over says by how much; calm over 100% has no spare.
   const over = row(60, 50);
@@ -1143,6 +1157,112 @@ assert.equal(resetAlternate(badStampRow, 'exact', resetNow, utc), '');
   assert.equal(displayShortcut(undefined, 'macos'), '');
 }
 
+// --- popoverShortcut --------------------------------------------------------------
+
+{
+  const chord = (key, code, mods = {}) => ({
+    key, code, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
+  });
+  assert.equal(popoverShortcut(chord(',', 'Comma'), 'macos'), 'settings');
+  assert.equal(popoverShortcut(chord('1', 'Digit1'), 'macos'), 0);
+  assert.equal(popoverShortcut(chord('9', 'Digit9'), 'macos'), 8);
+  assert.equal(popoverShortcut(chord('&', 'Digit1'), 'macos'), 0, 'AZERTY');
+  assert.equal(popoverShortcut(chord(',', 'KeyM'), 'macos'), 'settings', 'comma by character');
+  assert.equal(popoverShortcut(chord('0', 'Digit0'), 'macos'), null);
+  assert.equal(popoverShortcut(chord(',', 'Comma', { isComposing: true }), 'macos'), null);
+  assert.equal(popoverShortcut(chord('1', 'Digit1', { repeat: true }), 'macos'), null);
+  assert.equal(popoverShortcut(chord('1', 'Digit1', {
+    target: { isContentEditable: true, closest: () => null },
+  }), 'macos'), null);
+  const control = (tag) => ({
+    closest: (selector) => selector.split(', ').includes(tag) ? {} : null,
+  });
+  for (const tag of ['input', 'textarea', 'select', '[role="textbox"]', '[role="combobox"]']) {
+    assert.equal(popoverShortcut(chord(',', 'Comma', { target: control(tag) }), 'macos'), null, tag);
+  }
+  assert.equal(popoverShortcut(chord('1', 'Digit1', { target: control('button') }), 'macos'), 0);
+  for (const mods of [{ metaKey: false }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
+    assert.equal(popoverShortcut(chord(',', 'Comma', mods), 'macos'), null);
+    assert.equal(popoverShortcut(chord('1', 'Digit1', mods), 'macos'), null);
+  }
+  for (const os of ['windows', 'linux', '']) {
+    assert.equal(popoverShortcut(chord(',', 'Comma'), os), null);
+    assert.equal(popoverShortcut(chord('1', 'Digit1'), os), null);
+  }
+  assert.equal(popoverShortcut(null, 'macos'), null);
+
+  assert.equal(tabShortcutDigit(0, 'macos'), '1');
+  assert.equal(tabShortcutDigit(8, 'macos'), '9');
+  assert.equal(tabShortcutDigit(9, 'macos'), '');
+  assert.equal(tabShortcutDigit(0, 'windows'), '');
+
+  // Every Radix surface in components/ui that can be open, plus the recorder.
+  let asked = '';
+  assert.equal(shortcutBlocked({ querySelector: (selector) => { asked = selector; return {}; } }), true);
+  assert.equal(shortcutBlocked({ querySelector: () => null }), false);
+  for (const slot of ['popover-content', 'dropdown-menu-content', 'dropdown-menu-sub-content', 'select-content', 'dialog-content']) {
+    assert.ok(asked.includes(`[data-slot="${slot}"][data-state="open"]`), slot);
+  }
+  assert.ok(asked.includes('[data-recording]'));
+  assert.ok(!asked.includes('tooltip-content'), 'a hover hint never blocks a shortcut');
+
+  // No DOM runner here: pin the capture phase and the hint's platform gate.
+  const hook = readFileSync(new URL('./src/lib/popoverShortcut.ts', import.meta.url), 'utf8');
+  assert.match(hook, /document\.addEventListener\("keydown", onKeyDown, true\)/);
+  const chrome = readFileSync(new URL('./src/components/Chrome.tsx', import.meta.url), 'utf8');
+  assert.match(chrome, /shortcut=\{payload\.os === "macos" \? "⌘," : undefined\}/);
+}
+
+// --- escapeAction -----------------------------------------------------------------
+
+{
+  const press = (key = 'Escape') => ({
+    key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+  });
+  let event = press();
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: false }), 'close');
+  assert.equal(event.defaultPrevented, true, 'a close consumes Escape');
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'customize', inMenu: false }), 'back');
+  assert.equal(event.defaultPrevented, true, 'a back consumes Escape');
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: true }), 'close', 'the dashboard closes even from a menu');
+  assert.equal(event.defaultPrevented, true);
+  event = press();
+  assert.equal(escapeAction(event, { screen: 'settings', inMenu: true }), null, 'a menu outside the dashboard owns Escape');
+  assert.equal(event.defaultPrevented, false);
+  for (const screen of ['dashboard', 'customize', 'provider']) {
+    event = press();
+    assert.equal(escapeAction(event, { screen, inMenu: false, inDrag: true }), null, 'Escape leaves the current screen during a drag');
+    assert.equal(event.defaultPrevented, true, 'the host does not handle a drag cancellation');
+  }
+  event = press('Enter');
+  assert.equal(escapeAction(event, { screen: 'dashboard', inMenu: false }), null);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(escapeAction(null, { screen: 'dashboard', inMenu: false }), null);
+  assert.equal(escapeAction(undefined, { screen: 'dashboard', inMenu: false }), null);
+
+  // No DOM runner here: pin the wiring in App.tsx and the header buttons.
+  const app = readFileSync(new URL('./src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /querySelector\("\[data-tray-drag-active\]"\)/);
+  assert.match(app, /escapeAction\(event, \{ screen, inMenu, inDrag \}\)/);
+  const dnd = readFileSync(new URL('./src/components/dnd.tsx', import.meta.url), 'utf8');
+  assert.match(dnd, /data-tray-drag-active=\{isDragging \|\| undefined\}/);
+  const section = readFileSync(
+    new URL('./src/components/ProviderSection.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    !section.includes('onKeyDown={(event) => event.stopPropagation()}'),
+    'header buttons must not swallow Escape',
+  );
+  assert.equal(
+    section.split('if (event.key !== "Escape") event.stopPropagation();').length - 1,
+    3,
+    'three header handlers let Escape bubble',
+  );
+}
+
 // --- ShortcutRecorder wiring guard -----------------------------------------------
 // The macOS tray is a WKWebView, and WebKit does not focus a <button> when it is
 // clicked (WebKit bug 22261), so the recorder must capture the chord on `document`
@@ -1538,10 +1658,10 @@ assert.equal(quotaAlternate(null, 'left'), '');
         { type: 'spacer' },
         { type: 'text', label: 'Session', value: '' },
         { type: 'metric', label: 'Gemini', percent: 1, severity: 'low' },
-        { type: 'metric', label: 'Claude & GPT OSS', percent: 0, severity: 'low' },
+        { type: 'metric', label: 'Third-party models', percent: 0, severity: 'low' },
         { type: 'text', label: 'Weekly', value: '' },
         { type: 'metric', label: 'Gemini', percent: 4, severity: 'low' },
-        { type: 'metric', label: 'Claude & GPT OSS', percent: 0, severity: 'low' },
+        { type: 'metric', label: 'Third-party models', percent: 0, severity: 'low' },
         { type: 'text', label: 'Warning', value: 'credentials error: no local server found.' },
       ],
     }],
@@ -1552,7 +1672,7 @@ assert.equal(quotaAlternate(null, 'left'), '');
 
   // ASSERT: headings vanish, metrics carry their group, keys stay unique
   assert.deepEqual(card.rows.map((r) => r.label), [
-    'Gemini (Session)', 'Claude & GPT OSS (Session)', 'Gemini (Weekly)', 'Claude & GPT OSS (Weekly)',
+    'Gemini (Session)', 'Third-party models (Session)', 'Gemini (Weekly)', 'Third-party models (Weekly)',
   ]);
   // the Warning section is the card's warning, not a row
   assert.equal(card.rows.filter((r) => r.kind === 'text').length, 0);
@@ -1561,6 +1681,33 @@ assert.equal(quotaAlternate(null, 'left'), '');
   assert.equal(visibleRowsFor(card, { collapsed: false }).length, 4);
   assert.equal(metricCount(card), 4);
   assert.ok(card.rows.every((r) => r.modelPool === false), 'no row claims to be a model pool');
+
+  // Saved layouts used the old pool name in stars and row visibility.
+  const session = 'metric:Claude & GPT OSS (Session)';
+  const weekly = 'metric:Claude & GPT OSS (Weekly)';
+  const layout = normalizeLayout({
+    stars: { antigravity: [session], 'antigravity@work': [weekly], other: [session] },
+    rows: { antigravity: { always: [session], demand: [weekly], off: { [weekly]: true } } },
+  });
+  const strip = stripCommand(layout, [card]);
+  assert.deepEqual(strip.stars.antigravity, [rowKey(card.rows[1])]);
+  assert.deepEqual(strip.hidden_rows.antigravity, [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.rows.antigravity.always, [rowKey(card.rows[1])]);
+  assert.deepEqual(layout.rows.antigravity.demand, [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.stars['antigravity@work'], [rowKey(card.rows[3])]);
+  assert.deepEqual(layout.stars.other, [session]);
+
+  // The updated frontend can still be paired with an older report producer.
+  const legacyEntry = {
+    ...grouped.entries[0],
+    sections: grouped.entries[0].sections.map((section) => section.label === 'Third-party models'
+      ? { ...section, label: 'Claude & GPT OSS' } : section),
+  };
+  const legacyCard = projectCards({ ...grouped, entries: [legacyEntry] }, 0)[0];
+  assert.equal(legacyCard.rows[1].label, 'Claude & GPT OSS (Session)');
+  assert.deepEqual(legacyCard.rows.map(rowKey), card.rows.map(rowKey));
+  assert.ok(isStarred(layout.stars, legacyCard.id, rowKey(legacyCard.rows[1])));
+  assert.deepEqual(stripCommand(layout, [legacyCard]).hidden_rows, strip.hidden_rows);
 
   // ASSERT: the report's `model_pool` reaches the row it marks, and only that one (#453)
   const pooled = parseHostPayload({
@@ -2565,6 +2712,24 @@ console.log('ok');
   assert.deepEqual(parseHostPayload('{}').providers, []);
   // A custom provider that declares a brand draws that brand's mark.
   assert.equal(projectCards(payload, 0, 'en')[0].icon, 'opencode-go');
+  // A black-or-white brand sends no color; the mark keeps the label tint.
+  assert.equal(projectCards(payload, 0, 'en')[0].brandColor, '');
+}
+
+// --- brand colors ---------------------------------------------------------------
+{
+  // Only a complete hex reaches a style attribute; anything else tints nothing.
+  assert.equal(hexColor('#D97757'), '#d97757');
+  for (const bad of ['red', '#fff', '#d97757ff', 'url(x)', 'var(--red)', ' #d97757', 7, null, undefined]) {
+    assert.equal(hexColor(bad), '', String(bad));
+  }
+  const payload = parseHostPayload(JSON.stringify({ entries: [
+    { id: 'anthropic', brand: 'anthropic', brand_color: '#d97757', display_name: 'Claude', sections: [] },
+    { id: 'openai', brand: 'openai', brand_color: 'expression(alert(1))', display_name: 'Codex', sections: [] },
+  ] }));
+  const cards = projectCards(payload, 0, 'en');
+  assert.equal(cards[0].brandColor, '#d97757');
+  assert.equal(cards[1].brandColor, '');
 }
 
 // --- capped text rows become meters --------------------------------------------

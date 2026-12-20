@@ -198,7 +198,7 @@ export const PROVIDER_ICON_SLUGS = new Set([
     'anthropic', 'anthropic_api', 'antigravity', 'copilot', 'cursor', 'deepseek',
     'devin', 'grok', 'grokbot', 'kilo', 'kimi', 'kiro', 'minimax', 'moonshot',
     'muse-code', 'nous', 'novita', 'ollama', 'openai', 'opencode-go',
-    'openrouter', 'zai',
+    'openkodo', 'openrouter', 'zai',
 ]);
 
 // Map report brand/id to a shipped SVG stem. Matches tray marks.rs: strip
@@ -261,19 +261,20 @@ export function parseReport(stdout) {
     };
 }
 
-// Which entry this applet instance shows. The configured vendor wins; the
-// report's own primary is the fallback, then the first entry. Never throws on
-// an id the report no longer carries — a vendor removed from config.toml must
-// degrade to something visible, not to a blank panel.
-export function entryFor(report, vendorId) {
-    const entries = (report && report.entries) || [];
+// Pick only among the visible entries. If the configured vendor disappears,
+// prefer the report primary when it is visible, then the first in ring order.
+export function entryFor(report, vendorId, ring) {
+    return pickEntry(entriesForRing(report, ring), vendorId, report && report.primary);
+}
+
+function pickEntry(entries, vendorId, primaryId) {
     if (!entries.length)
         return null;
     const wanted = String(vendorId ?? '').trim();
     for (const e of entries)
         if (e.id === wanted)
             return e;
-    const primary = String((report && report.primary) ?? '').trim();
+    const primary = String(primaryId ?? '').trim();
     for (const e of entries)
         if (e.id === primary)
             return e;
@@ -335,7 +336,7 @@ export function moveRing(ring, id, delta) {
 // distinct from "configured and broken".
 export function vendorTabs(report, activeId, ring) {
     const entries = entriesForRing(report, ring);
-    const active = entryFor(report, activeId);
+    const active = pickEntry(entries, activeId, report && report.primary);
     return entries.map(e => ({
         id: e.id,
         label: e.label,
@@ -433,6 +434,18 @@ export function detailRows(entry) {
     return entry.sections.filter(s => s.type !== 'spacer');
 }
 
+// The CLI and plasmoid update independently. Keep the original preference
+// keys for both report labels and for settings saved during the rename.
+function storedMetricKey(providerId, key) {
+    if (providerId === 'antigravity' || providerId.startsWith('antigravity@')) {
+        if (key === 'Session / Third-party models')
+            return 'Session / Claude & GPT OSS';
+        if (key === 'Weekly / Third-party models')
+            return 'Weekly / Claude & GPT OSS';
+    }
+    return key;
+}
+
 // Metric visibility is stored per applet as JSON because KConfigXT has no map
 // type. Treat malformed or stale values as empty preferences, never as a
 // reason to blank the panel.
@@ -449,7 +462,7 @@ export function parseHiddenMetrics(value) {
     for (const id of Object.keys(parsed).slice(0, 64)) {
         if (!Array.isArray(parsed[id]))
             continue;
-        const providerId = safeText(id, 60);
+        const providerId = safeText(id, 60).trim();
         // These names have special meaning on ordinary JavaScript objects.
         // Provider identifiers never use them, and ignoring them keeps a
         // hand-edited configuration from mutating the preferences object's
@@ -458,7 +471,7 @@ export function parseHiddenMetrics(value) {
             continue;
         const keys = [];
         for (const rawKey of parsed[id].slice(0, 32)) {
-            const key = safeText(rawKey, 220).trim();
+            const key = storedMetricKey(providerId, safeText(rawKey, 220).trim());
             if (key && keys.indexOf(key) === -1)
                 keys.push(key);
         }
@@ -485,7 +498,7 @@ export function metricKeys(entry) {
         if (section.type !== 'metric')
             return null;
         const group = section.group.trim() || heading;
-        const base = group ? `${group} / ${section.label}` : section.label;
+        const base = storedMetricKey(entry.id, group ? `${group} / ${section.label}` : section.label);
         counts[base] = (counts[base] || 0) + 1;
         return {index: index, key: counts[base] === 1 ? base : `${base} #${counts[base]}`};
     });

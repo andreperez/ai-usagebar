@@ -190,7 +190,7 @@ export function ProviderSection({
         title={group?.name}
       />
       {grouped ? (
-        <div className="px-[var(--card-pad)]">
+        <div className="pb-[var(--account-tabs-gap)]">
           <AccountTabs cards={group.cards} providerName={group.name} selected={group.activeId} onSelect={group.onSelect} />
         </div>
       ) : null}
@@ -297,12 +297,19 @@ export function ProviderSectionHeader({
   const tone = incidentTone(incident);
   return (
     <header
-      className="group/header flex items-center gap-[var(--gap-inline)] px-[var(--card-pad)] py-[var(--space-2xs)]"
+      className="group/header flex items-center gap-[var(--gap-inline)] py-[var(--space-2xs)]"
       data-incident={incident?.severity}
       {...handle?.attributes}
       {...handle?.listeners}
     >
-      <ProviderIcon className={cn("text-label-2", tone)} size="var(--sz-icon)" slug={card.icon} title={name} />
+      {/* An incident's tone is status, so it outranks the brand color. */}
+      <ProviderIcon
+        className={cn("text-label-2", tone)}
+        size="var(--sz-icon)"
+        slug={card.icon}
+        tint={tone ? "" : card.brandColor}
+        title={name}
+      />
       <div className="flex min-w-0 items-baseline gap-[var(--gap-inline)]">
         <TruncatedText
           className={cn("min-w-0 text-[length:var(--sz-header)] font-semibold", tone)}
@@ -323,7 +330,7 @@ export function ProviderSectionHeader({
             onClick={() => {
               if (incident.url) sendCommand("open-url", { url: incident.url });
             }}
-            onKeyDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
             onPointerDown={(event) => event.stopPropagation()}
           >
             <MdiAlert className="size-[var(--icon-mark)] shrink-0">
@@ -375,7 +382,7 @@ function DesktopPrepareControl({ account, card, nowMs }: { account: CardAccount;
         <button type="button" className={cn("desktop-account-control", account.prepareError && state.label === "Prepare" && "is-failed")}
           disabled={state.disabled} aria-label={`${state.label} Claude Desktop account ${account.label}`}
           onClick={() => sendCommand("prepare-account", { vendor: "claude-desktop", label: account.label })}
-          onKeyDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+          onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }} onPointerDown={(event) => event.stopPropagation()}>
           {account.preparing ? <MdiLoading className="animate-spin" /> : state.label === "Ready" ? <MdiCheck /> : <MdiClockStart />}
           {state.label}
         </button>
@@ -452,7 +459,7 @@ function HeaderAction({ className, icon, label, onClick }: HeaderActionProps) {
       label={label}
       className={cn("header-action", className)}
       onClick={onClick}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       {icon}

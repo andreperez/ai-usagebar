@@ -20,10 +20,12 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::config::{Config, CredentialProbes};
+use crate::config::{Config, CredentialProbes, RuntimeConfig};
 use crate::context::activity::{ProcessProbe, SessionActivity, SystemProbe};
 use crate::context::{ContextScan, ContextSession, ContextUsage};
-use crate::tui::app::{Freshness, TabId, TabSource, TabState, all_tabs_with_desktop, refresh_one};
+use crate::tui::app::{
+    Freshness, TabId, TabSource, TabState, all_tabs_with_desktop, refresh_one_with_config,
+};
 use crate::tui::context::format_tokens;
 use crate::tui::panels::{Section, sections_with_metadata_for};
 
@@ -94,6 +96,9 @@ impl Entry {
         if self.stale || self.error.is_some() {
             return;
         }
+        // As in notify::metric_rows, a heading scopes the following metrics
+        // across spacers. Session and Weekly can both contain "Gemini".
+        let mut heading = None;
         for section in &mut self.sections {
             let ReportSection::Metric {
                 label,
@@ -110,6 +115,13 @@ impl Entry {
                 ..
             } = section
             else {
+                match section {
+                    ReportSection::Text { label, value, .. } if value.is_empty() => {
+                        heading = Some(label.as_str());
+                    }
+                    ReportSection::Spacer => {}
+                    _ => heading = None,
+                }
                 continue;
             };
             if group.as_deref() == Some(SESSIONS_GROUP)
@@ -126,8 +138,10 @@ impl Entry {
                     usage_pace(usage, *reset_at, *window_secs, now);
             }
             if let Some(history) = history.as_deref_mut() {
-                let key = crate::history::metric_key(&self.id, group.as_deref(), label);
-                if let Some((line, points)) = history.record(key, *reset_at, *percent, now) {
+                let key = crate::history::metric_key(&self.id, group.as_deref().or(heading), label);
+                // A partial refill moves the countdown, but the same budget continues.
+                let window_reset = reset_at.filter(|_| regen.is_none());
+                if let Some((line, points)) = history.record(key, window_reset, *percent, now) {
                     *spark = Some(line);
                     *spark_points = Some(points);
                 }
@@ -563,7 +577,7 @@ async fn collect_filtered_json_with(
         return Err("account must not be empty".into());
     }
 
-    let config = Config::load().map_err(|error| error.user_message())?;
+    let config = RuntimeConfig::load().map_err(|error| error.user_message())?;
     let client = crate::widget::run::http_client().map_err(|error| error.user_message())?;
     let tabs = all_tabs_with_desktop(&config);
     let accounts = if provider == crate::vendor::VendorId::Antigravity.slug()
@@ -609,7 +623,7 @@ fn tab_provider_id(config: &Config, tab: &TabId) -> String {
 /// does not hit every other one. No `primary` key: the caller already knows
 /// which entry it asked for.
 pub async fn collect_entry_json(entry_id: &str) -> std::result::Result<String, String> {
-    let config = Config::load().map_err(|error| error.user_message())?;
+    let config = RuntimeConfig::load().map_err(|error| error.user_message())?;
     let client = crate::widget::run::http_client().map_err(|error| error.user_message())?;
     let tabs = all_tabs_with_desktop(&config);
     let accounts = if tabs
@@ -638,7 +652,7 @@ fn tabs_matching(tabs: &[TabId], entry_id: &str) -> Vec<TabId> {
 
 async fn collect_entries()
 -> std::result::Result<(Vec<Entry>, Option<&'static str>, Option<Vec<&'static str>>), String> {
-    let config = Config::load().map_err(|error| error.user_message())?;
+    let config = RuntimeConfig::load().map_err(|error| error.user_message())?;
     let client = crate::widget::run::http_client().map_err(|error| error.user_message())?;
     let tabs = all_tabs_with_desktop(&config);
     if tabs.is_empty() {
@@ -665,7 +679,7 @@ async fn collect_entries()
 
 async fn collect_entries_for(
     client: &reqwest::Client,
-    config: &Config,
+    config: &RuntimeConfig,
     tabs: &[TabId],
     freshness: Freshness,
 ) -> Vec<Entry> {
@@ -683,7 +697,7 @@ async fn collect_entries_for(
 
 async fn collect_report_targets_for(
     client: &reqwest::Client,
-    config: &Config,
+    config: &RuntimeConfig,
     targets: &[ReportTarget],
     freshness: Freshness,
 ) -> Vec<Entry> {
@@ -711,7 +725,7 @@ async fn collect_report_targets_for(
 
 async fn usage_entries_for(
     client: &reqwest::Client,
-    config: &Config,
+    config: &RuntimeConfig,
     targets: &[ReportTarget],
     freshness: Freshness,
 ) -> Vec<Entry> {
@@ -765,7 +779,7 @@ async fn provider_statuses_for(
 
 async fn entry_for_report_target(
     client: &reqwest::Client,
-    config: &Config,
+    config: &RuntimeConfig,
     target: &ReportTarget,
     freshness: Freshness,
 ) -> Entry {
@@ -833,11 +847,11 @@ pub async fn run_with_trend(
 
 async fn entry_for(
     client: &reqwest::Client,
-    config: &Config,
+    config: &RuntimeConfig,
     tab: &TabId,
     freshness: Freshness,
 ) -> Entry {
-    let state = refresh_one(client, config, tab, freshness).await;
+    let state = refresh_one_with_config(client, config, tab, freshness).await;
     entry_from_state_with_config(config, tab, &state, Utc::now())
 }
 
@@ -1630,6 +1644,13 @@ fn json_rows(entries: &[Entry]) -> Vec<serde_json::Value> {
             // newer producers keep the documented tolerant JSON contract.
             if let Some(brand) = &entry.brand {
                 row["brand"] = json!(brand);
+                // Follows the brand, so a `[[custom]]` provider that borrowed
+                // a built-in's mark also borrows its color.
+                if let Some(color) = crate::vendor::VendorId::from_slug(brand)
+                    .and_then(crate::vendor::VendorId::brand_color)
+                {
+                    row["brand_color"] = json!(color);
+                }
             }
             if let Some(activity) = &entry.activity {
                 row["activity"] = json!({
@@ -1928,6 +1949,63 @@ mod tests {
     }
 
     #[test]
+    fn trend_keeps_same_named_session_and_weekly_pools_separate() {
+        let tab = TabId::vendor(VendorId::Antigravity);
+        let (mut account, _, now) = antigravity_readings();
+        // With distant resets the two series used to clear each other. When
+        // both windows end together, one percentage overwrote the other.
+        for weekly_reset in [chrono::Duration::days(7), chrono::Duration::hours(5)] {
+            let temp = tempfile::tempdir().unwrap();
+            account.snapshot.weekly.as_mut().unwrap().resets_at = Some(now + weekly_reset);
+            let mut rows = Vec::new();
+            for step in 0..3 {
+                let at = now + chrono::Duration::minutes(5 * i64::from(step));
+                account.updated_at = at;
+                account.snapshot.session.as_mut().unwrap().utilization_pct = 10 + step;
+                account.snapshot.weekly.as_mut().unwrap().utilization_pct = 60 + step;
+                let mut entries = [entry_from_antigravity_account(&tab, &account, at)];
+                annotate_usage(&mut entries, Some(temp.path()), at);
+                rows = json_rows(&entries);
+            }
+            let metrics = &rows[0]["metrics"];
+            assert_eq!(metrics[0]["label"], "Gemini");
+            assert_eq!(metrics[1]["label"], "Gemini");
+            assert_eq!(metrics[0]["spark_points"], json!([10, 11, 12]));
+            assert_eq!(metrics[1]["spark_points"], json!([60, 61, 62]));
+        }
+    }
+
+    #[test]
+    fn trend_keeps_the_budget_across_a_partial_refill() {
+        let now = "2026-11-23T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let mut entries = [entry("synthetic", Vec::new())];
+        // A 2% refill after eight minutes moves the next tick 202 minutes
+        // ahead. It does not start a new weekly budget.
+        for (minute, used, tick) in [(0, 30, 8), (5, 31, 8), (10, 29, 210)] {
+            let mut section = metric("Weekly credits", used, "", "");
+            if let ReportSection::Metric {
+                reset_at, regen, ..
+            } = &mut section
+            {
+                *reset_at = Some(now + chrono::Duration::minutes(tick));
+                *regen = Some("2%".into());
+            }
+            entries[0].sections = vec![section];
+            let at = now + chrono::Duration::minutes(minute);
+            annotate_usage(&mut entries, Some(temp.path()), at);
+        }
+        let rows = json_rows(&entries);
+        let weekly = &rows[0]["metrics"][0];
+        assert_eq!(weekly["spark_points"], json!([30, 31, 29]));
+        assert_eq!(
+            weekly["reset_at"],
+            json!(now + chrono::Duration::minutes(210))
+        );
+        assert_eq!(weekly["regen"], "2%");
+    }
+
+    #[test]
     fn a_reset_that_jitters_between_fetches_keeps_one_trend() {
         // Successive fetches report the same window's reset a fraction of a
         // second apart (see `notify::RESET_MOVE_TOLERANCE_SECS`), here across
@@ -2207,7 +2285,7 @@ mod tests {
         let config = Config::load().unwrap();
         let client = crate::widget::run::http_client().unwrap();
         let tab = TabId::vendor(VendorId::Antigravity);
-        let mut state = refresh_one(&client, &config, &tab, Freshness::Wire).await;
+        let mut state = crate::tui::app::refresh_one(&client, &config, &tab, Freshness::Wire).await;
         let TabState::Ready(ready) = &state else {
             panic!("a working Antigravity quota source is required");
         };
@@ -2460,6 +2538,44 @@ mod tests {
         assert_eq!(value["entries"][0]["short_name"], "cur");
         assert_eq!(value["entries"][0]["icon"], VendorId::Cursor.bar_icon());
         assert_eq!(value["entries"][0]["brand"], VendorId::Cursor.slug());
+        // Cursor's mark is black or white by design: no color to tint it with.
+        assert!(value["entries"][0].get("brand_color").is_none());
+    }
+
+    /// The brand color travels with the brand, so every Claude account, and a
+    /// `[[custom]]` provider that borrowed Claude's mark, is tinted alike.
+    #[test]
+    fn brand_color_follows_the_brand_of_each_entry() {
+        let now = Utc::now();
+        let failed = TabState::error("not signed in");
+        let account = entry_from_state(&TabId::account("work"), &failed, now);
+
+        let spec = crate::config::CustomProviderConfig {
+            brand: Some("anthropic".into()),
+            ..custom_spec("relay", true)
+        };
+        let config = Config {
+            custom: vec![spec],
+            ..Default::default()
+        };
+        let borrowed =
+            entry_from_state_with_config(&config, &TabId::custom(&config.custom[0]), &failed, now);
+        let plain = entry_from_state_with_config(
+            &config,
+            &TabId::custom(&crate::config::CustomProviderConfig {
+                brand: None,
+                ..custom_spec("plain", true)
+            }),
+            &failed,
+            now,
+        );
+
+        let value: serde_json::Value =
+            serde_json::from_str(&render_json_for_primary(&[account, borrowed, plain], None))
+                .unwrap();
+        assert_eq!(value["entries"][0]["brand_color"], "#d97757");
+        assert_eq!(value["entries"][1]["brand_color"], "#d97757");
+        assert!(value["entries"][2].get("brand_color").is_none());
     }
 
     #[test]
@@ -3738,6 +3854,197 @@ mod tests {
                 ("Rolling window (5h)", Some(window_reset)),
             ])
         );
+    }
+
+    #[test]
+    fn kimi_json_paces_only_fixed_windows_with_reported_resets() {
+        let now = "2026-11-23T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let rolling_reset = now + chrono::Duration::hours(2);
+        let weekly_reset = now + chrono::Duration::days(4);
+        let monthly_reset = now + chrono::Duration::days(13);
+        let render = |snapshot| {
+            let state = TabState::Ready(Box::new(ReadyTab {
+                snapshot: VendorSnapshot::Kimi(snapshot),
+                stale: false,
+                last_error: None,
+                fetched_at: None,
+                display: Default::default(),
+            }));
+            let mut entries = [entry_from_state(
+                &TabId::vendor(VendorId::Kimi),
+                &state,
+                now,
+            )];
+            annotate_usage(&mut entries, None, now);
+            serde_json::from_str::<serde_json::Value>(&render_json_for_primary(&entries, None))
+                .unwrap()
+        };
+        let legacy = KimiSnapshot {
+            plan: Some("Kimi Code".into()),
+            weekly_limit: 100,
+            weekly_used: 26,
+            weekly_remaining: 74,
+            weekly_reset_at: Some(weekly_reset),
+            has_weekly: true,
+            monthly_pct: None,
+            monthly_reset_at: None,
+            window_limit: 100,
+            window_used: 15,
+            window_remaining: 85,
+            window_reset_at: Some(rolling_reset),
+        };
+        let legacy_json = render(legacy.clone());
+        let monthly = KimiSnapshot {
+            has_weekly: false,
+            weekly_reset_at: None,
+            monthly_pct: Some(45),
+            monthly_reset_at: Some(monthly_reset),
+            window_reset_at: None,
+            ..legacy
+        };
+
+        for field in ["metrics", "sections"] {
+            let rows = legacy_json["entries"][0][field].as_array().unwrap();
+            let rolling = rows
+                .iter()
+                .find(|row| row["label"] == "Rolling window (5h)")
+                .unwrap();
+            assert_eq!(rolling["reset_at"], json!(rolling_reset));
+            assert_eq!(rolling["window_secs"], 18_000);
+            assert_eq!(rolling["elapsed_percent"], 60);
+            assert_eq!(
+                rolling["detail"],
+                "Resets in 2h 00m · 60% elapsed · 45pts under"
+            );
+            let weekly = rows
+                .iter()
+                .find(|row| row["label"] == "Weekly quota")
+                .unwrap();
+            assert_eq!(weekly["reset_at"], json!(weekly_reset));
+            assert_eq!(weekly["window_secs"], 604_800);
+            assert_eq!(weekly["elapsed_percent"], 42);
+            assert_eq!(
+                weekly["detail"],
+                "Resets in 4d 0h · 42% elapsed · 16pts under"
+            );
+
+            for (window_reset_at, detail) in [(None, "Resets in —"), (Some(now), "Resets in now")]
+            {
+                let monthly_json = render(KimiSnapshot {
+                    window_reset_at,
+                    ..monthly.clone()
+                });
+                let rows = monthly_json["entries"][0][field].as_array().unwrap();
+                let rolling = rows
+                    .iter()
+                    .find(|row| row["label"] == "Rolling window (5h)")
+                    .unwrap();
+                assert_eq!(rolling["reset_at"], json!(window_reset_at));
+                assert!(rolling.get("elapsed_percent").is_none());
+                assert_eq!(rolling["detail"], detail);
+                let monthly = rows.iter().find(|row| row["label"] == "Monthly").unwrap();
+                assert_eq!(monthly["reset_at"], json!(monthly_reset));
+                assert!(monthly.get("window_secs").is_none());
+                assert!(monthly.get("elapsed_percent").is_none());
+                assert_eq!(monthly["detail"], "Resets in 13d 0h");
+                assert!(!rows.iter().any(|row| row["label"] == "Weekly quota"));
+            }
+        }
+    }
+
+    #[test]
+    fn report_json_omits_pace_details_alongside_missing_elapsed_percent() {
+        let now = "2026-11-23T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let render = |tab, snapshot| {
+            let state = TabState::Ready(Box::new(ReadyTab {
+                snapshot,
+                stale: false,
+                last_error: None,
+                fetched_at: None,
+                display: Default::default(),
+            }));
+            let mut entries = [entry_from_state(&tab, &state, now)];
+            annotate_usage(&mut entries, None, now);
+            serde_json::from_str::<serde_json::Value>(&render_json_for_primary(&entries, None))
+                .unwrap()
+        };
+
+        let ollama = VendorSnapshot::Ollama(crate::usage::OllamaSnapshot {
+            plan: "pro".into(),
+            session: Some(crate::usage::UsageWindow {
+                utilization_pct: 82,
+                resets_at: None,
+                window_duration: chrono::Duration::hours(5),
+            }),
+            weekly: Some(crate::usage::UsageWindow {
+                utilization_pct: 23,
+                resets_at: Some(now),
+                window_duration: chrono::Duration::days(7),
+            }),
+            monthly: None,
+            session_models: Vec::new(),
+            weekly_models: Vec::new(),
+            monthly_models: Vec::new(),
+            activity_cost: None,
+            activity_period: None,
+            credits: None,
+        });
+        let ollama_json = render(TabId::vendor(VendorId::Ollama), ollama);
+        for field in ["metrics", "sections"] {
+            let rows = ollama_json["entries"][0][field].as_array().unwrap();
+            let session = rows
+                .iter()
+                .find(|row| row["label"] == "Session (5h)")
+                .unwrap();
+            assert!(session.get("elapsed_percent").is_none());
+            assert_eq!(session["detail"], "Resets in —");
+            let weekly = rows.iter().find(|row| row["label"] == "Weekly").unwrap();
+            assert!(weekly.get("elapsed_percent").is_none());
+            assert_eq!(weekly["detail"], "Resets in now");
+        }
+
+        let cursor = VendorSnapshot::Cursor(CursorSnapshot {
+            plan: "Ultra".into(),
+            auto_pct: 70,
+            api_pct: 30,
+            total_pct: 50,
+            unlimited: false,
+            on_demand_enabled: false,
+            on_demand_used_cents: None,
+            on_demand_limit_cents: None,
+            reset_at: Some(now),
+            cycle_start: Some(now - chrono::Duration::days(31)),
+            credits: Vec::new(),
+        });
+        let cursor_json = render(TabId::vendor(VendorId::Cursor), cursor);
+        for field in ["metrics", "sections"] {
+            let rows = cursor_json["entries"][0][field].as_array().unwrap();
+            let auto_row = rows
+                .iter()
+                .find(|row| row["label"] == "Cursor Models")
+                .unwrap();
+            assert!(auto_row.get("elapsed_percent").is_none());
+            assert_eq!(auto_row["detail"], "Auto + Composer");
+        }
+
+        let grokbot = VendorSnapshot::Grokbot(crate::usage::GrokbotSnapshot {
+            plan: "Grok Bot Plan".into(),
+            billed_by: None,
+            has_included_allowance: true,
+            weekly_pct: 42,
+            has_available_usage: true,
+            on_demand_enabled: false,
+            period_start: Some(now - chrono::Duration::days(7)),
+            reset_at: Some(now),
+            window: Some(chrono::Duration::days(7)),
+        });
+        let grokbot_json = render(TabId::vendor(VendorId::Grokbot), grokbot);
+        for field in ["metrics", "sections"] {
+            let rows = grokbot_json["entries"][0][field].as_array().unwrap();
+            let weekly = rows.iter().find(|row| row["label"] == "Weekly").unwrap();
+            assert!(weekly.get("elapsed_percent").is_none());
+            assert_eq!(weekly["detail"], "Resets in now");
+        }
     }
 
     #[test]

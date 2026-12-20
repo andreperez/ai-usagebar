@@ -16,7 +16,7 @@
 # missing, locked or denied, the error names the Keychain item.
 # Served sections: anthropic_api, zai, openrouter, deepseek, deepinfra, kilo,
 # novita, moonshot, grok, minimax, orcarouter, lyceum, synthetic, deeprelay,
-# mistral. An entry for any other section is a config error.
+# explabs, martllm, fireworks, mistral, venice, openkodo. Other sections are invalid here.
 # macOS only. On other platforms an entry is validated but never read, and
 # it does not mark the vendor as configured.
 [keychain]
@@ -90,12 +90,17 @@
 # limit = "/requests/limit"
 # # percent = "/requests/pct"    # ...or a ready-made percentage instead of both
 # # currency = "USD"             # optional 3-letter uppercase code; formats both as money
+# # scale = 0.01                 # optional; multiplies the amounts shown (0.01 turns cents
+#                                # into dollars; the percentage still comes from the raw
+#                                # numbers), or `percent` itself (100 turns 0.71 into 71%).
+#                                # See README, "Converting units with `scale`"
 # resets_at = "/requests/reset"  # RFC 3339 string, or epoch seconds / milliseconds
 # window_secs = 3600             # window length for pacing (>= 60)
 # [[custom.texts]]               # a free-text row
 # label = "Tier"
 # value = "/account/tier"        # string, number or boolean
 # # currency = "USD"             # optional 3-letter uppercase code; numeric values only
+# # scale = 0.01                 # optional; multiplies the value; numeric values only
 #
 # Muse Code subscription quota is now a native provider: see [muse-code]
 # below and docs/muse-code.md. Legacy custom counters may retain id = "muse"
@@ -184,9 +189,10 @@
 # Quota-threshold desktop notifications, fired after a fresh fetch when a
 # window crosses the threshold (Linux notify-send or macOS Notification Center;
 # Windows delivery follows). One notification per crossing: a window re-arms only when
-# usage drops 7 points below the threshold or the window's reset moves later by
-# more than an hour and a half — a smaller move is the same window reported
-# again, with the sub-second drift the vendors' reset instants carry.
+# usage drops 7 points below the threshold (to 0% for thresholds of 7 or less)
+# or the window's reset moves later by more than an hour and a half in one
+# step. Small advances of a rolling reset do not accumulate toward the next
+# alert.
 # Banked reset credits (Codex, SuperGrok) also notify 48h before they expire.
 # [notifications]
 # enabled = true    # false turns every quota/expiry notification off
@@ -382,6 +388,9 @@ api_key_env = "OPENROUTER_API_KEY"
 enabled = false
 api_key_env = "DEEPSEEK_API_KEY"  # checked first; if set + non-empty, used
 # api_key = "sk-..."              # fallback; chmod 600 the file if you use it
+# currency = "CNY"               # USD or CNY, case-insensitive; applies to all accounts
+# An explicit currency overrides DEEPSEEK_CURRENCY in the app's environment.
+# Omit both to prefer USD and use CNY when USD is absent. No conversion is done.
 # Turn the balance into a meter by stating the tank size — see the
 # "Account-balance vendors" note below for both settings.
 # display_limit = 200             # e.g. a $200 top-up you want to burn down
@@ -601,8 +610,13 @@ enabled = false
 [antigravity]
 enabled = false
 # With no local product — or when `agy` cannot supply its CSRF token — quota
-# comes from `agy` itself when it is installed (`agy -p "/quota"`, at most every
-# two minutes). Otherwise the last usable reading is shown as stale.
+# comes from `agy` itself when installed (`agy usage --json` on 1.5.22+,
+# `agy -p "/quota"` on older versions, at most every two minutes).
+# Otherwise the last usable reading is shown as stale.
+# The saved sign-in may be in the OS keyring or under ~/.gemini/antigravity-cli/
+# as antigravity-oauth-token-unified (agy 1.5.30) or antigravity-oauth-token.
+# If both sign-ins are found, a new reading requires both to identify the same
+# Google account. If they don't, sign out of agy and then sign back in.
 # By default `agy` is discovered on PATH and in ~/.local/bin. Pin the exact
 # executable when the refresh process must not trust the ambient PATH:
 # agy_binary = "~/.local/bin/agy"
@@ -621,8 +635,8 @@ enabled = false
 # Set to true to opt in to falling back to Google's Cloud Code API using the
 # saved OAuth session (`cloudcode-pa.googleapis.com` and OAuth token refresh)
 # when no local source answers. Disabled by default so only local/official
-# sources are used (status line, loopback `language_server` RPC, and
-# `agy -p "/quota"`). When disabled and no local source answers, the last
+# sources are used (status line, loopback `language_server` RPC, and the
+# `agy` quota command). When disabled and no local source answers, the last
 # cached reading is kept stale if available. Google restricts direct use of
 # these credentials in third-party software. Leave disabled unless your
 # agreement with Google expressly permits it. Default: false.
@@ -815,6 +829,18 @@ api_key_env = "DEEPRELAY_API_KEY"   # checked first; if set + non-empty, used
 enabled = false
 api_key_env = "MARTLLM_API_KEY"
 # api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[venice]
+# USD, DIEM, and bundled credits from the inference-key rate-limits endpoint.
+enabled = false
+api_key_env = "VENICE_API_KEY"
+# api_key = "..."             # inline fallback; chmod 600 the file if used
+
+[openkodo]
+# 5-hour, weekly and monthly plan usage, plus estimated per-model requests.
+enabled = false
+api_key_env = "OPENKODO_API_KEY"
+# api_key = "ok_live_..."     # inline fallback; chmod 600 the file if used
 
 [explabs]
 # Wallet and reported daily plan usage from Experiential Labs' credits API.

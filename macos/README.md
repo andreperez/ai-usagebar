@@ -66,6 +66,12 @@ The popover also toggles from anywhere with a configurable global shortcut,
 `config.toml`). On macOS the Command and Option keys are shown as `Cmd` and
 `Option`; the stored value keeps the canonical `Win`/`Alt` spelling.
 
+With the popover focused, **Cmd+,** opens Settings, and **Cmd+1** to **Cmd+9**
+select the Nth provider tab of the Native dashboard, counted as the tabs are
+shown. A number past the last tab does nothing, and the digits do nothing in
+Classic or on Settings. If the Global Shortcut is set to one of these keys, the
+Global Shortcut wins.
+
 **Settings → Appearance → Popover Width** sets the popover's width in logical points, between three quarters and three times the active
 style's own width (Classic 320, Native 390) and never wider than the screen. It
 is stored as `[tray] width`; the reset arrow removes the key, and with the key
@@ -120,7 +126,7 @@ The selector dynamically discovers **all providers** that ship in the binary via
 
 - **Rate-limit windows (session / weekly / monthly):** Claude, Codex,
   Z.AI (GLM), Google Antigravity (two independent pools — Gemini, and
-  Claude & GPT OSS — each with its own 5h/weekly pair), MiniMax (chat and video
+  Third-party models — each with its own 5h/weekly pair), MiniMax (chat and video
   pools, each with 5h/weekly tracking), GitHub Copilot (premium finite pool,
   with unlimited chat and completions reported cleanly), SuperGrok, Kiro,
   Kimi (rolling five-hour quota plus the reported weekly or monthly pool),
@@ -129,12 +135,13 @@ The selector dynamically discovers **all providers** that ship in the binary via
   pool from the Grok Bot desktop app), Devin (daily and weekly quotas
   from the Devin CLI), Cline (5h, 7d, and 30d rolling quotas
   from the Cline CLI), Model Studio (session, weekly, and monthly Token Plan
-  pools), Synthetic (weekly regenerating credit budget), and Mistral (monthly
-  API and Vibe Code budgets).
+  pools), Synthetic (weekly regenerating credit budget), Mistral (monthly
+  API and Vibe Code budgets), and OpenKodo (5h, weekly, and monthly plan
+  windows).
 - **Included-usage pools:** Cursor (Cursor Models and Other Models, both reset
   on the billing cycle).
 - **Balance-only:** OpenRouter, DeepSeek, DeepInfra, Kilo, Novita,
-  Moonshot, Grok (xAI), Lyceum, MartLLM, and Anthropic API. These have no 5h/weekly
+  Moonshot, Grok (xAI), Lyceum, MartLLM, Venice, and Anthropic API. These have no 5h/weekly
   quota windows, so the app
   shows their balance/credits in the header (`cr <amount>`) and suppresses the
   session/weekly rows. Anthropic API additionally renders a spend-vs-limit
@@ -155,11 +162,11 @@ Antigravity has no credential file to check, so the Vendors pane treats it as
 directories (`~/.gemini/{antigravity,antigravity-cli,antigravity-ide}`) — the
 binary itself discovers whichever local server is actually reachable
 (Antigravity 2.0, the IDE, or an interactive `agy` session) via `lsof` at fetch
-time. When none is found, or a running `agy` cannot be queried, it falls back
-to the Google session Antigravity saved at sign-in (the login Keychain, or the
-`agy` CLI's token file): it asks `agy -p "/quota"` first when `agy` is
-installed, keeps `agy`'s last reading (marked stale) when `agy` does not
-answer. Direct Cloud Code requests are disabled by default.
+time. When none is found, or a running `agy` cannot be queried, the binary
+can use the saved sign-in and the installed CLI's
+[quota command](../docs/configuration.md#antigravity-cli-quota).
+If the CLI fails, a usable previous reading appears as stale. Direct Cloud
+Code requests are disabled by default.
 
 ## Requirements
 
@@ -343,12 +350,21 @@ restart. It re-arms across an editor's atomic save, and a half-written file
 mid-edit is ignored (the running config is kept until the file parses again).
 The TUI does the same, polling the file every couple of seconds.
 
+The legacy menu bar's preference readers accept LF and CRLF line endings and
+comments after section and account headers, such as `[openai] # Work accounts`
+and `[[openai.accounts]] # Office`.
+These do not change whether `show_default_account = false` hides the unnamed
+account when named accounts are configured.
+
 ## How it works
 
 Runs `ai-usagebar --vendor <v> --format '{plan};;{session_pct};;…'`, parses the
 Waybar JSON (`{text, …}`), and draws the bars as colored `NSAttributedString`s
 in the status item and the dropdown. The subprocess runs **off the main thread**
 (`DispatchQueue.global` → back to `.main` for UI), so the UI never blocks.
+In single-provider mode, a loading or warning response without a reading
+hides previous usage rows. The dropdown shows the CLI message until the
+next usable reading arrives.
 
 ### Enable a connected provider
 

@@ -45,7 +45,7 @@ you make while the check is running.
 #                         # | moonshot | grok | supergrok | grokbot | antigravity | cursor
 #                         # | minimax | kiro | nous | opencode-go | commandcode
 #                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin | cline | muse-code | droid
-#                         # | synthetic | mistral
+#                         # | synthetic | mistral | venice | openkodo
 # Which vendors the Overview lists, in this order. The TUI tab bar leads with
 # the same list; enabled vendors left off it follow in the canonical order.
 # Omit for every enabled vendor. A repeated slug keeps its first occurrence;
@@ -88,7 +88,8 @@ enabled = false           # opt in, then press c in ai-usagebar-tui
 # Quota-threshold desktop notifications. On by default at 97%: a window that
 # crosses the threshold raises one notification per crossing (Linux uses
 # notify-send; macOS uses Notification Center; Windows delivery follows). A window re-arms only when
-# usage drops 7 points below the threshold or its reset moves later, and
+# usage drops 7 points below the threshold (0% for thresholds of 7 or less)
+# or its reset moves later, and
 # banked reset credits (Codex, SuperGrok) notify 48h before they expire.
 # [notifications]
 # enabled = true    # false turns every quota/expiry notification off
@@ -210,6 +211,16 @@ enabled = true              # disabled by default; enable after setting a key
 api_key_env = "MARTLLM_API_KEY"
 # api_key = "..."           # inline fallback; chmod 600 the file if used
 
+[venice]
+enabled = true              # disabled by default; use an inference key
+api_key_env = "VENICE_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+
+[openkodo]
+enabled = true              # disabled by default; enable after setting a key
+api_key_env = "OPENKODO_API_KEY"
+# api_key = "ok_live_..."   # inline fallback; chmod 600 the file if used
+
 [fireworks]
 enabled = true              # disabled by default
 account_id = "my-account"    # explicit account ID from the Fireworks console
@@ -300,12 +311,16 @@ enabled = false            # opt in after signing in with Antigravity
 # Antigravity is read locally first: the running desktop product or `agy`
 # language server supplies quota over its loopback RPC. When that source is
 # unavailable — including `agy` sessions whose CSRF token is not published —
-# ai-usagebar asks `agy -p "/quota"` when `agy` is installed (at most every two
-# minutes). Otherwise the last usable reading is shown as stale.
+# ai-usagebar asks `agy usage --json` on CLI 1.5.22+ or `agy -p "/quota"` on
+# older versions (at most every two minutes). Otherwise the last usable
+# reading is shown as stale.
 # By default `agy` is discovered on `PATH` and in `~/.local/bin`. Set
 # `agy_binary = "~/.local/bin/agy"` to pin the exact executable.
 # The session is read-only from either the OS keyring or the CLI file:
-# ~/.gemini/antigravity-cli/antigravity-oauth-token
+# ~/.gemini/antigravity-cli/antigravity-oauth-token-unified (agy 1.5.30+)
+# or ~/.gemini/antigravity-cli/antigravity-oauth-token (older versions).
+# If both are found and cannot be confirmed as the same account, no new
+# fallback reading is fetched. Sign out of agy and then sign back in.
 # oauth_client_id = "<public installed-app client id>"
 # oauth_client_secret = "<public installed-app client secret>"
 # The OAuth client is needed only to refresh an expired saved session.
@@ -321,7 +336,7 @@ enabled = false            # opt in after signing in with Antigravity
 #
 # oauth_fallback = true opts in to the direct Google Cloud Code OAuth fallback
 # (default: false). By default, only local/official sources are used (status
-# line, loopback `language_server` RPC, and `agy -p "/quota"`): ai-usagebar
+# line, loopback `language_server` RPC, and the `agy` quota command): ai-usagebar
 # never sends OAuth requests to `cloudcode-pa.googleapis.com` (including plan
 # lookups) or refreshes Google OAuth tokens. When no local source answers, the
 # last cached reading is kept stale if available.
@@ -517,11 +532,12 @@ the enable switch and
 threshold in Preferences. Windows delivery is planned for a later release.
 
 One crossing is one notification. A key re-arms only when usage drops 7
-percentage points below the threshold (97 → below 90) or when the window's
-reset moves to a later instant by more than an hour and a half — a smaller move
-is the same window reported again, since vendors report the instant with
-sub-second drift between fetches and a rolling window slides it forward with
-the refresh interval — and the dedupe state lives in
+percentage points below the threshold (97 → below 90; for thresholds of 7 or
+less, when usage falls to 0%) or when the window's
+reset advances by more than an hour and a half in one step. Smaller forward
+moves update the comparison point, so a rolling reset that advances five
+minutes per refresh does not trigger another alert after 95 minutes.
+The dedupe state lives in
 `~/.cache/ai-usagebar/notifications.json` behind the same file locking as the
 vendor caches. Banked reset credits (Codex, SuperGrok) also notify once, 48
 hours before each credit expires. Bodies carry only vendor-reported reset or
@@ -553,9 +569,28 @@ the currency that vendor already reports:
 display_limit = 200        # you topped up $200 and want to watch it burn down
 ```
 
-It must be finite and greater than zero; anything else fails at load with the
-offending section named. There is no default and no built-in figure: leave it
-out and nothing changes.
+The limit must be finite and greater than zero; anything else fails at load
+with the offending section named. There is no built-in limit: leave it out
+and nothing changes.
+
+For DeepSeek, save a currency preference in the same configuration file:
+
+```toml
+[deepseek]
+currency = "CNY"          # "USD" or "CNY", case-insensitive
+```
+
+It applies to the default and all named DeepSeek accounts in the tray, TUI,
+reports, and widget, regardless of the environment used to launch them. An
+explicit config value takes precedence over `DEEPSEEK_CURRENCY`; when config
+omits it, the existing environment variable still works. Both accept
+surrounding whitespace. Omit the setting and unset the variable to keep the
+automatic USD-first selection with CNY as a fallback.
+
+An explicit currency must be present in the API response; it is not converted
+or replaced by the other currency. Changing it requires a new reading and
+still honors any active rate-limit cooldown. Specify `display_limit` in the
+units of the selected balance.
 
 DeepInfra also shows the current calendar-month spend and the account's monthly
 spending limit when the API supplies one. Its `display_limit` affects only the
@@ -607,6 +642,25 @@ the opt-in Linux tray) read the metric's own `headline` field out of
 under the meter and moves the percentage and the detail line to its hover text;
 `"percent"` keeps the popover's used/left toggle. Waybar and GNOME build their
 bar text from the per-vendor formats, so `headline` does not reach them.
+
+### Antigravity CLI quota
+
+If the desktop widget shows stale Antigravity usage, check which `agy`
+executable the widget can find. Desktop apps can have a different `PATH`
+from your shell. Set `agy_binary` under `[antigravity]` to select a specific
+installation, then check that executable's `--version` output.
+
+When the local server is unavailable, ai-usagebar selects one quota command
+based on the CLI version.
+
+- With a recognized version of 1.5.22 or later, it uses `agy usage --json`.
+- With an older or unrecognized version, it uses
+  `agy -p "/quota" --output-format json`. This was also the CLI command
+  in ai-usagebar 1.58.0, regardless of the installed `agy` version.
+
+The CLI fallback checks quota at most once every two minutes. If it fails,
+ai-usagebar waits ten minutes before trying it again. During that wait
+a usable previous reading appears as stale.
 
 ### Mistral
 

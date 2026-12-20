@@ -20,6 +20,7 @@ import MinimaxMark from "~icons/aiub/minimax";
 import MoonshotMark from "~icons/aiub/moonshot";
 import OpenaiMark from "~icons/aiub/openai";
 import OpencodeGoMark from "~icons/aiub/opencode-go";
+import OpenkodoMark from "~icons/aiub/openkodo";
 import OpenrouterMark from "~icons/aiub/openrouter";
 import ZaiMark from "~icons/aiub/zai";
 
@@ -48,6 +49,7 @@ const MARKS: Record<string, Mark> = {
   moonshot: MoonshotMark,
   openai: OpenaiMark,
   "opencode-go": OpencodeGoMark,
+  openkodo: OpenkodoMark,
   openrouter: OpenrouterMark,
   // SuperGrok is xAI's Grok plan: same mark (the menu bar's `tray/marks.rs` agrees).
   supergrok: GrokMark,
@@ -59,16 +61,24 @@ interface ProviderIconProps {
   /** Pixel size, or a CSS length such as `var(--sz-icon)`. */
   size?: number | string;
   slug: string;
+  /** The brand's `#rrggbb` (validated by `hexColor`), or "" to keep the class's tint. */
+  tint?: string;
   title: string;
 }
 
-/** ProviderIcon: the provider's mark filled with the gray icon tint, or two-letter initials. */
-export function ProviderIcon({ className, size = "var(--icon-card)", slug, title }: ProviderIconProps) {
+/**
+ * ProviderIcon: the provider's mark filled with the gray icon tint, or two-letter initials.
+ * With a `tint`, the mark takes the brand color a fifth of the way toward the label color:
+ * darker on a light panel, lighter on a dark one, and muted enough that an orange brand
+ * never reads as an orange warning.
+ */
+export function ProviderIcon({ className, size = "var(--icon-card)", slug, tint = "", title }: ProviderIconProps) {
   const Mark = MARKS[slug];
   const length = typeof size === "number" ? `${size}px` : size;
 
   if (Mark) {
-    return <Mark aria-hidden className={cn("shrink-0", className)} style={{ height: length, width: length }} />;
+    const color = tint ? `color-mix(in oklab, ${tint} 80%, var(--label-1))` : undefined;
+    return <Mark aria-hidden className={cn("shrink-0", className)} style={{ color, height: length, width: length }} />;
   }
 
   const initials = title.trim().slice(0, 2).toUpperCase() || "?";

@@ -281,6 +281,25 @@ assert.deepEqual(entriesForRing(report, ['zai', 'anthropic']).map(e => e.id),
 assert.deepEqual(entriesForRing(report, ['missing']).map(e => e.id),
     ['anthropic', 'openai', 'zai'],
     'a ring that matches nothing must fall back to the full report');
+
+// DeepSeek disappeared from the report. Codex is primary but unticked.
+{
+    const ring = ['deepseek', 'zai', 'anthropic'];
+    const current = entryFor(report, 'deepseek', ring);
+    assert.equal(current.id, 'zai', 'fall back to the first visible vendor in ring order');
+    assert.deepEqual(vendorTabs(report, 'deepseek', ring).map(t => t.active), [true, false]);
+    assert.equal(nextVendor(ringOrder(report, ring), current.id, 1), 'anthropic');
+    assert.equal(entryFor(report, 'openai', ring).id, 'zai', 'ignore an unticked selection');
+    assert.equal(entryFor(report, 'deepseek', [...ring, 'openai']).id, 'openai',
+        'prefer the report primary when it is visible');
+    assert.equal(entryFor(report, 'deepseek', ['missing']).id, 'openai',
+        'a fully obsolete ring still uses the full report');
+    assert.match(mainQml,
+        /Logic\.entryFor\(\s*root\.report,\s*Plasmoid\.configuration\.vendor,\s*Plasmoid\.configuration\.vendorRing\s*\)/);
+    assert.match(mainQml, /property string vendor:\s*root\.entry \? root\.entry\.id :/,
+        'card selection and scroll must use the vendor displayed in the panel');
+}
+
 assert.deepEqual(moveRing(['anthropic', 'cursor', 'zai'], 'cursor', -1),
     ['cursor', 'anthropic', 'zai']);
 assert.deepEqual(moveRing(['anthropic', 'cursor'], 'anthropic', -1),
@@ -462,6 +481,43 @@ assert.deepEqual(parseHiddenMetrics('{"__proto__":["Weekly (7d)"]}'), {},
     'reserved object-property names cannot alter the preferences object prototype');
 assert.deepEqual(parseHiddenMetrics('{"v":[" Pool ","Pool","Pool"]}'), {v: ['Pool']},
     'hand-edited preferences are trimmed and deduplicated');
+
+// The CLI and the plasmoid can be upgraded independently. Changing the pool's
+// display name must not bring a hidden quota back into the panel or its alarm.
+function poolReport(id, label) {
+    return parseReport(JSON.stringify({entries: [{id, sections: [
+        {type: 'text', label: 'Session', value: ''},
+        {type: 'metric', label: 'Gemini', percent: 21},
+        {type: 'metric', label, percent: 97, severity: 'critical'},
+        {type: 'text', label: 'Weekly', value: ''},
+        {type: 'metric', label: 'Gemini', percent: 33},
+        {type: 'metric', label, percent: 98, severity: 'critical'},
+    ]}]})).entries[0];
+}
+const oldPools = ['Session / Claude & GPT OSS', 'Weekly / Claude & GPT OSS'];
+const newPools = ['Session / Third-party models', 'Weekly / Third-party models'];
+for (const id of ['antigravity', 'antigravity@work']) {
+    const entry = poolReport(id, 'Third-party models');
+    const hidden = parseHiddenMetrics(JSON.stringify({[id]: oldPools}));
+    const visible = visibleEntry(entry, hidden);
+    assert.deepEqual(panelCells(visible).map(cell => cell.text), ['21%', '33%']);
+    assert.equal(isAlarming(visible), false);
+    const choices = metricChoices(entry, hidden).filter(choice => !choice.checked);
+    assert.deepEqual(choices.map(choice => choice.key), oldPools);
+    assert.deepEqual(choices.map(choice => choice.label), ['Third-party models', 'Third-party models']);
+    const recent = parseHiddenMetrics(JSON.stringify({[id]: newPools}));
+    assert.deepEqual(recent, hidden);
+    assert.equal(headline(visibleEntry(poolReport(id, 'Claude & GPT OSS'), recent)).percent, 33);
+}
+const otherPools = parseHiddenMetrics(JSON.stringify({other: newPools}));
+assert.deepEqual(otherPools.other, newPools);
+assert.equal(headline(visibleEntry(poolReport('other', 'Third-party models'), otherPools)).percent, 33);
+const namedPreferences = parseHiddenMetrics(JSON.stringify({' antigravity@work ': newPools}));
+assert.deepEqual(namedPreferences, {'antigravity@work': oldPools});
+assert.equal(
+    headline(visibleEntry(poolReport('antigravity@work', 'Third-party models'), namedPreferences)).percent,
+    33,
+);
 
 const repeated = parseReport(JSON.stringify({entries: [{id: 'v', sections: [
     {type: 'metric', label: 'Pool', percent: 1},

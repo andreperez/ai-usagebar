@@ -18,6 +18,281 @@
   report refreshes, and keep Refresh now, Open TUI and Settings available below
   the list even while loading or displaying an error.
 
+## [1.61.0] — 2026-12-19
+
+### Added
+
+- **Brand-colored provider logos.** The tray popover tints Claude, Antigravity,
+  DeepSeek, Kiro and Mistral logos with a softened brand color; logos that are
+  black or white by design stay as they were, and an incident color still
+  wins. The Omarchy widget offers the same as `brandColors`, off by default.
+  `usage --json` carries the color as `brand_color` next to `brand`.
+
+### Changed
+
+- The tray popover's usage bars are green while a quota is on pace, yellow
+  over pace, orange under 20% left, and red when the quota will run out before
+  the reset or is spent. Calm bars were blue, and with no pace yet a bar turned
+  red at 20% left instead of 10%.
+
+### Fixed
+
+- The Omarchy panel no longer shows a lone "Gemini" button under the
+  Antigravity tab. The model-pool buttons appear only when there are at least
+  two pools to choose between.
+
+## [1.60.0] — 2026-12-18
+
+### Added
+
+- **OpenKodo plan usage:** Enable `[openkodo]` with a regular API key to see
+  the 5-hour, weekly and monthly plan windows with their resets, plus the
+  estimated 5-hour requests per model (#780).
+
+- **Omarchy bar: two-finger swipes switch the shown provider.** A touchpad
+  swipe on either axis moves one provider per swipe. When the bar shows one
+  provider, the outgoing chip slides out and the incoming chip slides in.
+
+### Fixed
+
+- When a Claude or Codex sign-in refresh fails with a timeout, a rate limit,
+  an outage, or an invalid reply, and there is no cached reading to show, the
+  real error is shown instead of a prompt to sign in again. A timeout no
+  longer goes on to request usage with the expired token, and a rate limit
+  starts the usual backoff even when its reply cannot be read (#789).
+
+- The TUI and the `detail` text of `usage --json` no longer show elapsed time
+  or pace for a window whose reset time is missing or already past, such as
+  `0% elapsed` or `100% elapsed`. This now matches `elapsed_percent`, which
+  was already omitted there (#791).
+
+- A vertical touchpad swipe over the Omarchy bar no longer skips several
+  providers at once. The mouse wheel still moves one provider per notch, with
+  wheel down as the next one.
+
+- Anthropic API monthly limits retain cents in the bar, tooltip, placeholders,
+  TUI, and usage report. A $0.40 limit no longer appears as $0.
+
+- The legacy macOS dropdown hides old quota values when a refresh returns
+  only a loading message or warning for the selected provider.
+
+- The legacy macOS menu now lists named accounts when their TOML table
+  headers have trailing comments and respects `show_default_account = false`.
+
+- **Low notification thresholds re-arm:** With `[notifications] threshold` of 7
+  or less, the re-arm bound `threshold - 7` was zero or negative, so a metric
+  with no reset path could never notify again. Usage falling to 0% now re-arms
+  it; thresholds of 8 and above are unchanged (#769).
+
+- Quota alerts no longer repeat when small advances of a rolling reset
+  add up to more than 90 minutes without a new threshold crossing.
+
+- `usage --json --priorities` keeps the weekly Gemini consumption rate
+  separate from session usage even when the two windows reset together.
+
+- Omarchy now filters and restores the exact account you selected when two
+  account labels differ only in capitalization.
+
+- `usage --json --trend` keeps Synthetic's weekly quota history across
+  partial credit refills. The countdown still shows the next refill.
+
+- The KDE panel now stays within the selected vendor ring when a provider
+  disappears. Tabs, cards, and scrolling follow the same visible vendor.
+
+- Editing a `[[custom]]` provider's pointer, currency, plan mapping, URL, or
+  headers now refetches instead of reusing or falling back to the cached
+  reading made with the old settings. A cache written by an earlier version is
+  refetched once (#768).
+
+### Security
+
+- **The popover build uses Vite 8.4.4.** This fixes code injection through
+  the development server's virtual-module IDs (GHSA-p4f5-76q4-ffq7), which
+  affected only a dev server exposed to the network. The shipped popover is a
+  static build and was never affected (#783).
+
+## [1.59.0] — 2026-12-14
+
+### Added
+
+- **Venice API balances:** Enable `[venice]` with a regular inference API key
+  to see USD, DIEM, bundled credits, and whether the key has API access (#756).
+
+- **Codex tooltip pacing:** `Codex 5h` and `Codex weekly` in the Waybar
+  and CLI tooltip now display ratio pace arrows (`--pace-tolerance`) by default
+  and switch to point-delta arrows with elapsed-position markers inside the bars
+  when `--tooltip-pace-pts` is passed.
+- **Kimi pacing across tooltip, placeholders, and reports:** Restored tooltip
+  pace arrows for the rolling (5h) and weekly (7d) windows, with elapsed
+  markers in `--tooltip-pace-pts` mode. Windows with a future reset include
+  elapsed and point-delta details in the TUI and `usage --json`. Added
+  `{kimi_window_elapsed}`,
+  `{kimi_window_pace}`, `{kimi_window_pace_indicator}`, `{kimi_weekly_elapsed}`,
+  `{kimi_weekly_pace}`, `{kimi_weekly_pace_indicator}`, `{session_elapsed}`,
+  and `{weekly_elapsed}` placeholders. The order-date monthly pool stays
+  unpaced (#754).
+
+- **`scale` for `[[custom]]` providers.** A metric or text row can multiply the
+  numbers it shows, so an API that reports cents or a percentage as a fraction
+  shows the right figure. On a `used`/`limit` metric the percentage still comes
+  from the numbers as sent. Changing `scale` refetches instead of showing a
+  cached reading in the old units. Rows without it are unchanged (#714).
+
+- DeepSeek accepts a persistent `[deepseek] currency` preference for the default
+  and all named accounts. Explicit config takes precedence over
+  `DEEPSEEK_CURRENCY`; without either, automatic USD-first selection is unchanged
+  (#741).
+
+### Changed
+
+- Refresh the locked Tokio, rustls, bytes, and tray React dependencies without
+  raising the minimum Rust version.
+- Antigravity prefers `agy usage --json` on CLI 1.5.22 or newer. Older CLI
+  versions, desktop/IDE readers, and existing settings still work (#736).
+- Antigravity's shared quota for non-Gemini models is now labeled
+  **Third-party models**. Existing Omarchy pool and window settings are preserved.
+- Document the community-maintained AUR package for the KDE Plasma widget
+  (#643).
+- The macOS, GNOME and KDE guides now explain how to check which
+  Antigravity CLI quota command runs and when it retries.
+- Update `ctrlc`, `getrandom`, `windows-sys`, `global-hotkey`, and `sha2`,
+  and refresh the pinned release-build actions (#743–#749).
+- Replace the yanked Serde 1.0.229 packages with 1.0.230.
+- **Account tabs match the card below them.** In the tray popover, the account
+  tabs of a provider with several accounts span the card's width, each tab is
+  as tall as the popover's other controls, and the strip sits a little further
+  from the card.
+- **Account tabs follow each system's tab control.** They share the Settings
+  tabs' component and the Native tab styles, so in Native they take each
+  host's look: the segmented control on macOS, the pivot on Windows, and
+  Omarchy's flat row. In Classic they are a segmented control with the radius
+  of the other controls. In Classic dark and in Native on Linux, the selected
+  tab takes the fill of the buttons under each card instead of a raised,
+  shadowed pane; Classic light keeps the white selected tab. Every tab row now
+  has a track colour: on Linux the track and the selected tab are light ink
+  washes in light mode, Omarchy gives its provider and Settings rows the
+  track its account tabs had, and Windows keeps its pivot underline as the
+  only mark of the selected tab over the new track. A
+  provider's name and header buttons line up with the edges of its tabs and
+  card instead of sitting inset from them, and the Native dashboard's refresh
+  and settings buttons take the same size and spacing as the buttons in each
+  provider's header.
+
+### Fixed
+
+- On macOS, Esc in the tray popover no longer plays the system alert sound
+  when it goes back or closes the popover. During a drag, Esc cancels the drag
+  without navigating away or closing the popover.
+- On macOS, switching apps from the keyboard (Cmd+Tab, Cmd+Space) closes the
+  tray popover again. An app that brings itself forward with no click or
+  Command, such as a Teams call or a system alert, still leaves it open (#759).
+
+- Antigravity reads the sign-in `agy` 1.5.30 saves under its new names (the
+  `antigravity-unified` keyring item, or
+  `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`), so the `agy`
+  quota fallback works again after signing in with 1.5.30. The old names are
+  still read. If both sign-ins are found but cannot be confirmed as the same
+  account, Antigravity won't fetch new quota under an uncertain identity (#763).
+
+- The tray popover and KDE plasmoid remember which Antigravity quotas
+  you hid or starred before the rename to **Third-party models**.
+
+- MiniMax, OrcaRouter, Grok, Command Code, OpenCode Go, GitHub Copilot and
+  Cline honor rate limits when the cached reading belongs to a previous key or
+  login. The cooldown also holds for unreadable Claude, Codex and Devin
+  readings, and custom readings made with a different `scale`. Usable cached
+  readings still appear as stale (#750).
+
+- Kiro, Kimi and Grok Bot no longer ask you to sign in again when their token
+  endpoint answers 408, 429 or a server error. A 429 from it pauses requests
+  for five minutes; Kimi still shows a usable cached reading while it waits
+  (#752).
+
+- `usage --json --trend` records separate trends for metrics with the same
+  name under different headings. Antigravity's session and weekly Gemini
+  readings could previously erase or overwrite each other's samples.
+
+## [1.58.0] — 2026-12-07
+
+### Added
+
+- On macOS, with the popover focused, Cmd+, opens Settings and Cmd+1 to Cmd+9
+  select the Nth provider tab of the Native dashboard. The Options menu and the
+  tab tooltips show the keys. A Global Shortcut set to the same keys wins.
+
+- Set `DEEPSEEK_CURRENCY=CNY` or `USD` to choose the DeepSeek balance
+  currency explicitly. When unset, DeepSeek still prefers USD and falls
+  back to CNY (#740).
+
+- **The GNOME desktop widget can sit on any monitor and list every provider.**
+  A Monitor setting places it on the n-th monitor (0 keeps the primary, and an
+  absent monitor falls back to it). Layout → List stacks the chosen providers
+  instead of showing tabs; when they do not fit the monitor's height, the card
+  stops there and the list scrolls under the first header.
+
+### Fixed
+
+- The legacy macOS menu bar honors scalar config preferences, including
+  `show_default_account`, when TOML section headers have trailing comments
+  or the file uses Windows (CRLF) line endings.
+
+- `cargo binstall` selects macOS release archives on Macs. The CLI and TUI
+  installation instructions also select the binaries shipped in the Linux
+  archives.
+
+- **SuperGrok selects a current first-party Grok Build login.** Direct
+  billing calls ignore other tools' sign-ins and keep supporting Grok
+  Build's documented older login record. If neither first-party record is
+  available, ai-usagebar still tries the CLI's billing extension (#735).
+
+- Droid, Grok Bot and Model Studio honor rate limits when the cached reading
+  belongs to a previous login. Polls no longer extend the 429 cooldown after
+  switching accounts; usable readings still appear as stale.
+
+- **Synthetic, DeepRelay, Experiential Labs, MartLLM and Ollama keep cached
+  readings tied to the API key.** Replacing the key no longer displays the
+  previous key's reading, either fresh or as the stale fallback while the new
+  key fails. Failures with the same key still retain their last good reading,
+  marked stale. Readings cached before this change are fetched again once,
+  after any active rate-limit timer. A new key does not inherit the old key's
+  known rate-limit timer, and an unreadable Ollama cache no longer bypasses an
+  active one (#738).
+
+### Security
+
+- Require `serde_json` 1.0.157 or later for fixes to raw JSON validation
+  and stack exhaustion when parsing untrusted JSON
+  ([RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+  [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)).
+
+## [1.57.2] — 2026-12-04
+
+### Fixed
+
+- The tray key-check regression waits for the first mock fetch to start
+  before reading its temporary config, avoiding Windows timing failures.
+
+- Tray builds resolve the popover directory from the current Cargo invocation
+  when a compiled build script is reused across checkouts sharing a target
+  directory, instead of building or watching assets in the previous checkout.
+
+- Codex reset countdowns no longer move forward when cached usage reports only
+  `reset_after_seconds`. Relative deadlines use the cached reading's timestamp
+  across session, weekly, code-review, and named limits, including stale fallback
+  and rate-limit backoff; explicit `reset_at` timestamps keep their priority.
+
+- The TUI accepts bracketed terminal pastes in focused API-key fields instead
+  of dropping them. Pasted text cannot trigger dashboard shortcuts or settings
+  actions. Invalid or oversized pastes leave the field unchanged and show why.
+
+- **DeepSeek, Z.AI, DeepInfra, Kilo, Novita, Moonshot and Lyceum keep cached
+  readings tied to the resolved API key.** Replacing the default key or a
+  named account's key no longer displays the previous key's reading, either
+  fresh or as the stale fallback while the new key fails. Failures with the
+  same key still retain their last good reading, marked stale. Readings cached
+  before this change are fetched again once. A new key does not inherit
+  the old key's known rate-limit timer (#728).
+
 ## [1.57.1] — 2026-12-03
 
 ### Changed
@@ -6038,7 +6313,12 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...HEAD
+[1.61.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.60.0...v1.61.0
+[1.60.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...v1.60.0
+[1.59.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...v1.59.0
+[1.58.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.2...v1.58.0
+[1.57.2]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.1...v1.57.2
 [1.57.1]: https://github.com/akitaonrails/ai-usagebar/compare/v1.57.0...v1.57.1
 [1.57.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.56.0...v1.57.0
 [1.56.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.55.2...v1.56.0

@@ -105,8 +105,8 @@ pub struct Notification {
 /// One metric row of a refresh, as the shared panel projection shapes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetricRow {
-    /// Window label ("Session (5h)", "Weekly (7d)"). Stable per vendor, so it
-    /// is the window half of the dedupe key.
+    /// Display label ("Session (5h)", "Weekly (7d)"). Normally also the
+    /// window half of the dedupe key.
     pub window: String,
     pub percent: u16,
     /// Vendor-reported absolute reset or refill instant. `None` when the
@@ -146,7 +146,8 @@ pub struct RefreshInput {
 ///
 /// - Fire when `percent >= threshold` and the key is not marked notified.
 ///   Band: `>= 100` is [`Urgency::Critical`], otherwise [`Urgency::Normal`].
-/// - A key re-arms when usage drops below `threshold - 7`, or when the
+/// - A key re-arms when usage drops below `threshold - 7` (for thresholds of
+///   7 or less, when it falls to 0%), or when the
 ///   window's `reset_at` moves to a later instant (a new window). A
 ///   refilling window (one with `regen`) re-arms only on the drop: each
 ///   refill tick moves its instant without opening a new window. The same
@@ -162,32 +163,40 @@ pub fn decide(
     migrate_anthropic_api_spend_key(input, state);
     let mut fired = Vec::new();
     let threshold = threshold as i32;
-    let rearm_below = threshold - HYSTERESIS_PCT;
+    // Exclusive bound; never below 1, so a reading of 0% always re-arms even
+    // when `threshold - 7` is zero or negative (thresholds 1..=7).
+    let rearm_below = (threshold - HYSTERESIS_PCT).max(1);
     for row in &input.rows {
-        let key = format!("{}::{}", input.entry_id, row.window);
+        let key = threshold_key(&input.entry_id, &row.window);
         let pct = row.percent as i32;
-        if pct >= threshold {
-            let armed = match state.entries.get(&key) {
-                None => true,
-                // A refill tick returns part of the same budget instead of
-                // opening a new window: only the hysteresis band re-arms it.
-                Some(_) if row.regen.is_some() => false,
-                Some(record) => reset_moved_later(row.reset_at, record.reset_at_snapshot),
-            };
-            if armed {
-                fired.push(threshold_notification(input, row, now));
-                state.entries.insert(
-                    key,
-                    KeyRecord {
-                        notified_at: now,
-                        reset_at_snapshot: row.reset_at,
-                    },
-                );
-            }
-        } else if pct < rearm_below {
+        if pct < rearm_below {
             // Drop below the hysteresis band: forget the crossing so the next
             // one can fire. Persisted by the caller like any other change.
             state.entries.remove(&key);
+            continue;
+        }
+        if let Some(record) = state.entries.get_mut(&key) {
+            // Partial refills only re-arm on a drop below the band.
+            if row.regen.is_some() {
+                continue;
+            }
+            if !reset_moved_later(row.reset_at, record.reset_at_snapshot) {
+                // Track small forward moves even inside the hysteresis band.
+                // Comparing every refresh to the first alert would eventually
+                // turn a continuously sliding reset into a new window.
+                record.reset_at_snapshot = record.reset_at_snapshot.max(row.reset_at);
+                continue;
+            }
+        }
+        if pct >= threshold {
+            fired.push(threshold_notification(input, row, key.clone(), now));
+            state.entries.insert(
+                key,
+                KeyRecord {
+                    notified_at: now,
+                    reset_at_snapshot: row.reset_at,
+                },
+            );
         }
     }
     for credit in &input.credits {
@@ -272,9 +281,24 @@ fn reset_moved_later(current: Option<DateTime<Utc>>, snapshot: Option<DateTime<U
     }
 }
 
+fn threshold_key(entry_id: &str, window: &str) -> String {
+    // Keep the on-disk identity of the Antigravity pool across the rename.
+    let window = if entry_id.split('@').next() == Some("antigravity") {
+        match window {
+            "Session · Third-party models" => "Session · Claude & GPT OSS",
+            "Weekly · Third-party models" => "Weekly · Claude & GPT OSS",
+            _ => window,
+        }
+    } else {
+        window
+    };
+    format!("{entry_id}::{window}")
+}
+
 fn threshold_notification(
     input: &RefreshInput,
     row: &MetricRow,
+    key: String,
     now: DateTime<Utc>,
 ) -> Notification {
     let who = match &input.account {
@@ -303,7 +327,7 @@ fn threshold_notification(
         } else {
             Urgency::Normal
         },
-        key: format!("{}::{}", input.entry_id, row.window),
+        key,
     }
 }
 
@@ -344,10 +368,9 @@ fn credit_notification(
 
 // ─── Persisted dedupe state ────────────────────────────────────────────────
 
-/// Map of dedupe key → when it was notified and the reset instant that was
-/// current at the time. `notified_at` is bookkeeping (inspectable state);
-/// re-arming reads `reset_at_snapshot`. On disk this is the bare map, not a
-/// wrapper object.
+/// Map of dedupe key → when it was notified and the latest reset instant
+/// seen in the same window. The map records `notified_at` for inspection
+/// and uses `reset_at_snapshot` to re-arm. It is stored directly on disk.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NotifyState {
@@ -874,6 +897,39 @@ mod tests {
     }
 
     #[test]
+    fn a_sliding_reset_does_not_accumulate_into_a_new_window() {
+        let mut state = NotifyState::default();
+        let start = at(23, 12, 0);
+        let mut alerts = Vec::new();
+        for minute in (0..=120).step_by(5) {
+            let now = start + chrono::Duration::minutes(minute);
+            let reset = now + chrono::Duration::hours(5);
+            let fresh = input(vec![row("Rolling", 99, Some(reset))]);
+            if !decide(&fresh, 97, &mut state, now).is_empty() {
+                alerts.push(minute);
+            }
+        }
+        assert_eq!(alerts, [0]);
+        assert_eq!(state.entries["anthropic@gmail::Rolling"].notified_at, start);
+
+        // Time spent just below the threshold still belongs to this crossing.
+        for (minute, pct) in [(180, 96), (240, 99)] {
+            let now = start + chrono::Duration::minutes(minute);
+            let reset = now + chrono::Duration::hours(5);
+            let fresh = input(vec![row("Rolling", pct, Some(reset))]);
+            assert!(decide(&fresh, 97, &mut state, now).is_empty());
+        }
+
+        let later = start + chrono::Duration::hours(7);
+        let next = input(vec![row(
+            "Rolling",
+            99,
+            Some(later + chrono::Duration::hours(5)),
+        )]);
+        assert_eq!(decide(&next, 97, &mut state, later).len(), 1);
+    }
+
+    #[test]
     fn a_later_reset_rearms_the_key() {
         let mut state = NotifyState::default();
         let now = at(23, 12, 0);
@@ -935,6 +991,49 @@ mod tests {
         assert_eq!(decide(&dropped, 97, &mut state, now).len(), 0);
         let crossed = refilling(97, next + tick * 7);
         assert_eq!(decide(&crossed, 97, &mut state, now).len(), 1);
+    }
+
+    #[test]
+    fn low_thresholds_rearm_when_usage_falls_to_zero() {
+        let now = at(23, 12, 0);
+        for threshold in [1u8, 5, 7] {
+            let mut state = NotifyState::default();
+            let fired: Vec<usize> = [threshold as u16, 0, threshold as u16]
+                .into_iter()
+                .map(|pct| {
+                    let case = input(vec![row("Weekly (7d)", pct, None)]);
+                    decide(&case, threshold, &mut state, now).len()
+                })
+                .collect();
+            assert_eq!(fired, [1, 0, 1], "threshold {threshold}");
+        }
+    }
+
+    #[test]
+    fn a_low_threshold_does_not_rearm_while_usage_is_above_zero() {
+        let mut state = NotifyState::default();
+        let now = at(23, 12, 0);
+        for (pct, expected) in [(5u16, 1), (1, 0), (5, 0), (0, 0), (5, 1)] {
+            let case = input(vec![row("Weekly (7d)", pct, None)]);
+            assert_eq!(decide(&case, 5, &mut state, now).len(), expected, "{pct}%");
+        }
+    }
+
+    #[test]
+    fn a_refilling_row_at_a_low_threshold_rearms_on_zero() {
+        let mut state = NotifyState::default();
+        let now = at(23, 12, 0);
+        let tick = chrono::Duration::minutes(202);
+        let refilling = |percent: u16, n: i32| {
+            let mut metric = row("Weekly credits", percent, Some(at(23, 15, 22) + tick * n));
+            metric.regen = Some("2%".into());
+            input(vec![metric])
+        };
+        assert_eq!(decide(&refilling(5, 0), 5, &mut state, now).len(), 1);
+        // The moving instant alone does not re-arm a refilling row.
+        assert_eq!(decide(&refilling(5, 1), 5, &mut state, now).len(), 0);
+        assert_eq!(decide(&refilling(0, 2), 5, &mut state, now).len(), 0);
+        assert_eq!(decide(&refilling(5, 3), 5, &mut state, now).len(), 1);
     }
 
     // — Decision: copy ——————————————————————————————
@@ -1717,9 +1816,9 @@ mod tests {
             windows,
             [
                 "Session · Gemini",
-                "Session · Claude & GPT OSS",
+                "Session · Third-party models",
                 "Weekly · Gemini",
-                "Weekly · Claude & GPT OSS",
+                "Weekly · Third-party models",
             ]
         );
     }
@@ -1748,7 +1847,7 @@ mod tests {
         assert_eq!(
             fired[0],
             [
-                "Antigravity — Session · Claude & GPT OSS at 100%",
+                "Antigravity — Session · Third-party models at 100%",
                 "Antigravity — Weekly · Gemini at 98%",
             ]
         );
@@ -1756,6 +1855,23 @@ mod tests {
             fired[1..].iter().all(Vec::is_empty),
             "later refreshes must stay quiet: {fired:?}"
         );
+    }
+
+    #[test]
+    fn antigravity_pool_rename_does_not_replay_alerts() {
+        use crate::tui::app::TabId;
+
+        let now = at(23, 22, 0);
+        let tab = TabId::vendor(crate::vendor::VendorId::Antigravity);
+        let ready = antigravity_ready(0, 100, 0, 100);
+        let current = RefreshInput::from_tab(&tab, &ready, now).expect("ready tab projects");
+        let mut legacy = current.clone();
+        for row in &mut legacy.rows {
+            row.window = row.window.replace("Third-party models", "Claude & GPT OSS");
+        }
+        let mut state = NotifyState::default();
+        assert_eq!(decide(&legacy, 97, &mut state, now).len(), 2);
+        assert!(decide(&current, 97, &mut state, now).is_empty());
     }
 
     /// A window's identity must not depend on whether its sibling arrived.

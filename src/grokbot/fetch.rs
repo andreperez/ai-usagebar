@@ -86,9 +86,9 @@ pub async fn fetch_snapshot_with(
 
     // The cache is scoped to the sign-in: a re-login in the app must not keep
     // serving the previous session's payload.
-    if let Some(bytes) = cache.fresh_payload(cache_ttl)?
-        && let Ok(outcome) = reuse_cache(&bytes, cache, false, &creds.fingerprint)
-    {
+    if let Some(outcome) = crate::outcome::fresh_cached(cache, cache_ttl, |bytes| {
+        parse_cache_at(bytes, &creds.fingerprint)
+    })? {
         return Ok(outcome);
     }
 
@@ -138,16 +138,6 @@ fn error_to_pair(e: &AppError) -> Option<(u16, String)> {
         AppError::Credentials(msg) => Some((0, msg.clone())),
         e => Some((0, e.to_string())),
     }
-}
-
-fn reuse_cache(
-    bytes: &[u8],
-    cache: &Cache,
-    stale: bool,
-    fingerprint: &str,
-) -> Result<FetchOutcome> {
-    let snap = parse_cache_at(bytes, fingerprint)?;
-    Ok(crate::outcome::Outcome::cached(snap, cache, stale))
 }
 
 fn parse_cache_at(bytes: &[u8], fingerprint: &str) -> Result<GrokbotSnapshot> {
@@ -376,14 +366,25 @@ async fn refresh(
         .await
         .map_err(|_| AppError::Transport(format!("grokbot token refresh timeout: {token_url}")))?
         .map_err(|e| AppError::Transport(format!("grokbot token refresh: {e}")))?;
-    if !resp.status().is_success() {
+    let status = resp.status().as_u16();
+    // Only a definitive 4xx (anything but 408/429) means the sign-in is gone.
+    // A timeout, a rate limit or an outage keeps its status, so a 429 arms
+    // the backoff like one from the usage call. The body is never upstream's.
+    if crate::error::is_refresh_rejection(status) {
         return Err(AppError::Credentials(
             "Grok Bot token refresh was rejected; sign in to the Grok Bot desktop app again".into(),
         ));
     }
+    if !resp.status().is_success() {
+        return Err(AppError::Http {
+            status,
+            body: format!("Grok Bot token endpoint returned HTTP {status}"),
+        });
+    }
     let bytes = read_body_capped(resp, MAX_BODY_BYTES).await?;
-    let parsed: RefreshResponse = serde_json::from_slice(&bytes)
-        .map_err(|e| AppError::Schema(format!("grokbot token refresh response: {e}")))?;
+    let parsed: RefreshResponse = serde_json::from_slice(&bytes).map_err(|_| {
+        AppError::Schema("Grok Bot token endpoint returned an invalid response".into())
+    })?;
     if parsed.access_token.trim().is_empty() {
         return Err(AppError::Schema(
             "grokbot token refresh returned no access token".into(),
@@ -744,6 +745,52 @@ mod tests {
         assert!(!oauth_cache_path(&cache).exists());
     }
 
+    /// A rate limit or an outage at the token endpoint is not a rejected
+    /// sign-in: it keeps its HTTP status without the upstream body, and a 429
+    /// arms the backoff like one from the usage call.
+    #[tokio::test]
+    async fn a_rate_limited_or_failing_refresh_keeps_its_http_status() {
+        for status in [408u16, 429, 503] {
+            let mut server = mockito::Server::new_async().await;
+            let usage = usage_mock(&mut server, "at-stored")
+                .with_status(401)
+                .expect(1)
+                .create_async()
+                .await;
+            let token = server
+                .mock("POST", "/oauth/token")
+                .with_status(status.into())
+                .with_body("private upstream text")
+                .expect(1)
+                .create_async()
+                .await;
+
+            let (_td, cache) = cache_fixture();
+            let err = fetch_snapshot_with(
+                &reqwest::Client::new(),
+                &test_creds(),
+                &cache,
+                &test_endpoints(&server.url()),
+                Duration::ZERO,
+            )
+            .await
+            .unwrap_err();
+
+            let expected = format!("Grok Bot token endpoint returned HTTP {status}");
+            match &err {
+                AppError::Http { status: got, body } => {
+                    assert_eq!(*got, status);
+                    assert_eq!(*body, expected);
+                }
+                other => panic!("expected Http, got {other:?}"),
+            }
+            assert_eq!(cache.read_last_error().map(|(code, _)| code), Some(status));
+            assert_eq!(cache.backoff_remaining().is_some(), status == 429);
+            usage.assert_async().await;
+            token.assert_async().await;
+        }
+    }
+
     #[tokio::test]
     async fn http_500_falls_back_to_the_cache_with_a_redacted_body() {
         let mut server = mockito::Server::new_async().await;
@@ -872,6 +919,96 @@ mod tests {
         m.assert_async().await;
         assert!(!out.stale);
         assert_eq!(out.snapshot.weekly_pct, 12);
+    }
+
+    #[tokio::test]
+    async fn a_changed_login_429_honors_the_existing_backoff() {
+        let mut server = mockito::Server::new_async().await;
+        let limited = usage_mock(&mut server, "at-stored")
+            .with_status(429)
+            .expect(1)
+            .create_async()
+            .await;
+        let refresh = server
+            .mock("POST", "/oauth/token")
+            .expect(0)
+            .create_async()
+            .await;
+        let (_dir, cache) = cache_fixture();
+        let old_account = crate::cache::fingerprint_of("previous-refresh-token");
+        let old_payload = serde_json::to_vec(&sample_seed(&old_account)).unwrap();
+        cache.write_payload(&old_payload).unwrap();
+        let client = reqwest::Client::new();
+        let creds = test_creds();
+        let endpoints = test_endpoints(&server.url());
+        let ttl = Duration::from_secs(60);
+
+        let first = fetch_snapshot_with(&client, &creds, &cache, &endpoints, ttl)
+            .await
+            .unwrap_err();
+        assert!(matches!(first, AppError::Http { status: 429, .. }));
+        assert!(cache.backoff_remaining().is_some());
+        let deadline = std::fs::read(cache.retry_after_path()).unwrap();
+        let diagnostic = std::fs::read(cache.last_error_path()).unwrap();
+
+        // A previous sign-in's cached figure is unusable, even when the
+        // shared cache offers its bytes during this login's active backoff.
+        let second = fetch_snapshot_with(&client, &creds, &cache, &endpoints, ttl)
+            .await
+            .unwrap_err();
+        assert!(matches!(second, AppError::Http { status: 429, .. }));
+        limited.assert_async().await;
+        assert_eq!(cache.maybe_payload().unwrap().unwrap(), old_payload);
+        assert_eq!(std::fs::read(cache.retry_after_path()).unwrap(), deadline);
+        assert_eq!(std::fs::read(cache.last_error_path()).unwrap(), diagnostic);
+
+        std::fs::write(cache.retry_after_path(), "0").unwrap();
+        limited.remove_async().await;
+        let refreshed = usage_mock(&mut server, "at-stored")
+            .with_status(200)
+            .with_body(usage_json())
+            .expect(1)
+            .create_async()
+            .await;
+        let outcome = fetch_snapshot_with(&client, &creds, &cache, &endpoints, ttl)
+            .await
+            .unwrap();
+        refreshed.assert_async().await;
+        refresh.assert_async().await;
+        assert!(!outcome.stale);
+        assert_eq!(outcome.snapshot.weekly_pct, 12);
+        assert!(cache.backoff_remaining().is_none());
+        assert!(!oauth_cache_path(&cache).exists());
+    }
+
+    #[tokio::test]
+    async fn a_429_with_a_cache_keeps_serving_the_last_good_payload() {
+        let mut server = mockito::Server::new_async().await;
+        let request = usage_mock(&mut server, "at-stored")
+            .with_status(429)
+            .expect(1)
+            .create_async()
+            .await;
+        let (_dir, cache) = cache_fixture();
+        let creds = test_creds();
+        let bytes = serde_json::to_vec(&sample_seed(&creds.fingerprint)).unwrap();
+        cache.write_payload(&bytes).unwrap();
+        let client = reqwest::Client::new();
+        let endpoints = test_endpoints(&server.url());
+
+        for ttl in [Duration::ZERO, Duration::from_secs(60)] {
+            let outcome = fetch_snapshot_with(&client, &creds, &cache, &endpoints, ttl)
+                .await
+                .unwrap();
+            assert!(outcome.stale);
+            assert_eq!(outcome.snapshot.weekly_pct, 30);
+            assert_eq!(
+                outcome.last_error.as_ref().map(|(status, _)| *status),
+                Some(429)
+            );
+        }
+        request.assert_async().await;
+        assert_eq!(cache.maybe_payload().unwrap().unwrap(), bytes);
     }
 
     #[tokio::test]

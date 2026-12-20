@@ -28,9 +28,9 @@ One caveat worth knowing before you put a vendor in the scroll ring:
 - **Antigravity has no API key to configure.** Quota comes from whichever
   Antigravity product is running (the app, the IDE, or an interactive `agy`
   session). When no local server is found, or a running `agy` cannot be
-  queried, the binary falls back to the Google session Antigravity saved at
-  sign-in: it asks `agy -p "/quota"` first when `agy` is installed, keeps
-  `agy`'s last reading (marked stale) when `agy` does not answer. Direct
+  queried, the binary can use the saved sign-in and the installed CLI's
+  [quota command](../docs/configuration.md#antigravity-cli-quota).
+  If the CLI fails, a usable previous reading appears as stale. Direct
   Cloud Code requests are disabled by default. With no usable reading,
   the entry reports an error and its tab is marked.
   That is correct, not a failure of the widget.
@@ -55,6 +55,19 @@ One caveat worth knowing before you put a vendor in the scroll ring:
 > full path under *Configure → Binary path*. That same setting also locates
 > `ai-usagebar-tui` next to the binary, so the panel / middle-click TUI launch
 > does not fall back to an empty terminal when PATH cannot see the install.
+
+## Install (Arch)
+
+The community-maintained [`plasma6-applets-ai-usagebar` AUR package](https://aur.archlinux.org/packages/plasma6-applets-ai-usagebar)
+installs the widget from this project's releases. Its CLI dependency can be
+satisfied by either `ai-usagebar` or `ai-usagebar-bin` at the required version.
+
+```sh
+yay -S plasma6-applets-ai-usagebar
+```
+
+Right-click the panel, choose **Add or Manage Widgets…**, and search for
+**AI Usage Bar**.
 
 ## Install (dev)
 
@@ -113,6 +126,11 @@ switching is a client-side re-pick rather than a refetch, and the widget never
 reads `~/.cache/ai-usagebar/active_vendor` — that file belongs to Waybar's
 `--cycle-next`. Two instances on one panel track two vendors, and scrolling one
 never moves the other.
+
+If the selected vendor disappears from the report, the panel uses the report's
+primary vendor if it is visible, then the first visible vendor in ring order.
+If the ring is empty or none of its vendors remain, all report entries are
+available. The saved selection stays in place until you choose another vendor.
 
 ## Translations
 

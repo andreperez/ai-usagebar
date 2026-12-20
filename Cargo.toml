@@ -1,6 +1,6 @@
 [package]
 name = "ai-usagebar"
-version = "1.57.1"
+version = "1.61.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -30,6 +30,12 @@ exclude = [
 pkg-url = "{ repo }/releases/download/v{ version }/ai-usagebar-linux-{ target-arch }.tar.gz"
 pkg-fmt = "tgz"
 bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/ai-usagebar-macos-aarch64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/ai-usagebar-macos-x86_64.tar.gz"
 
 [lib]
 name = "ai_usagebar"
@@ -63,7 +69,7 @@ linux-tray = [
 tokio = { version = "1", features = ["rt", "macros", "time", "fs", "process", "signal", "io-util"] }
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "rustls-tls-native-roots"], default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 toml = "1.1"
 toml_edit = "0.25"
 clap = { version = "4", features = ["derive", "env"] }
@@ -97,7 +103,7 @@ ratatui-bubbletea-theme = "0.2"
 # the OAuth token the Cursor IDE already wrote there. "bundled" statically
 # links SQLite via cc, so no system libsqlite3-dev is required — keeping the
 # AUR source build's hermeticity (see CLAUDE.md's release checklist).
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 unicode-width = "0.2"
 getrandom = "0.4.3"
 # Official Model Context Protocol SDK. Only the local stdio server surface is
@@ -125,7 +131,7 @@ gdk-pixbuf = { version = "0.18", optional = true }
 tao = "0.37"
 wry = "0.57"
 tray-icon = "0.26.1"
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 block2 = "0.6"
@@ -167,7 +173,7 @@ objc2-quartz-core = { version = "0.3.2", features = ["CALayer"] }
 security-framework = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
@@ -191,7 +197,7 @@ wry = "0.57"
 tray-icon = "0.26.1"
 # Global toggle shortcut for the popover: owns a message-only window and
 # delivers WM_HOTKEY on the event-loop thread, the same pattern tray-icon uses.
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 
 [dev-dependencies]
 mockito = "1"

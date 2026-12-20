@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 use reqwest::Client;
 
 use crate::cache::DEFAULT_TTL;
-use crate::config::{Config, CustomProviderConfig};
+use crate::config::{Config, CustomProviderConfig, RuntimeConfig, RuntimePreferences};
 use crate::error::{AppError, Result};
 use crate::outcome::fetch_api_keyed;
 use crate::theme::Theme;
@@ -664,7 +664,34 @@ pub async fn refresh_one(
     tab: &TabId,
     freshness: Freshness,
 ) -> TabState {
-    match build_outcome(client, config, tab, freshness).await {
+    refresh_one_with_preferences(
+        client,
+        config,
+        tab,
+        freshness,
+        &RuntimePreferences::default(),
+    )
+    .await
+}
+
+/// Fetch and render one tab using the preferences in the loaded config file.
+pub async fn refresh_one_with_config(
+    client: &Client,
+    config: &RuntimeConfig,
+    tab: &TabId,
+    freshness: Freshness,
+) -> TabState {
+    refresh_one_with_preferences(client, config, tab, freshness, &config.preferences).await
+}
+
+async fn refresh_one_with_preferences(
+    client: &Client,
+    config: &Config,
+    tab: &TabId,
+    freshness: Freshness,
+    preferences: &RuntimePreferences,
+) -> TabState {
+    match build_outcome(client, config, tab, freshness, preferences).await {
         Ok(outcome) => {
             // Resolve the cache age (a duration from "now" at fetch time) into an
             // absolute instant ONCE. Without this, sections_for would recompute
@@ -737,12 +764,20 @@ fn api_key_and_cache(
 async fn fetch_custom_outcome(
     client: &Client,
     spec: &CustomProviderConfig,
+    scales: &crate::config::CustomRowScales,
     api_key: &str,
     cache: crate::cache::Cache,
 ) -> Result<VendorOutcome> {
     let cache = cache.redacting(api_key);
     let outcome = fetch_api_keyed(
-        crate::custom::fetch_snapshot(client, spec, api_key, &cache, spec.cache_ttl()),
+        crate::custom::fetch_snapshot_scaled(
+            client,
+            spec,
+            scales,
+            api_key,
+            &cache,
+            spec.cache_ttl(),
+        ),
         api_key,
     )
     .await?;
@@ -754,6 +789,7 @@ async fn build_outcome(
     config: &Config,
     tab: &TabId,
     freshness: Freshness,
+    preferences: &RuntimePreferences,
 ) -> Result<VendorOutcome> {
     let vendor = match &tab.source {
         TabSource::Builtin(vendor) => *vendor,
@@ -765,7 +801,8 @@ async fn build_outcome(
             })?;
             let api_key = spec.resolve_api_key()?;
             let cache = crate::cache::Cache::for_vendor_account("custom", id)?;
-            return fetch_custom_outcome(client, spec, &api_key, cache).await;
+            let scales = preferences.custom_scales.for_provider(id);
+            return fetch_custom_outcome(client, spec, scales, &api_key, cache).await;
         }
     };
     // The built-in vendors share one TTL; a wire-only read (the key check)
@@ -890,9 +927,16 @@ async fn build_outcome(
             let endpoints = crate::deepseek::fetch::Endpoints::default();
             let outcome = fetch_api_keyed(
                 async {
-                    crate::deepseek::fetch_snapshot(client, &api_key, &cache, &endpoints, ttl)
-                        .await
-                        .map(Into::into)
+                    crate::deepseek::fetch::fetch_configured_snapshot(
+                        client,
+                        &api_key,
+                        &cache,
+                        &endpoints,
+                        ttl,
+                        preferences.deepseek_currency,
+                    )
+                    .await
+                    .map(Into::into)
                 },
                 &api_key,
             )
@@ -1023,6 +1067,24 @@ async fn build_outcome(
             let (api_key, cache) = api_key_and_cache(config, vendor, tab.account.as_deref())?;
             fetch_api_keyed(
                 crate::martllm::fetch_snapshot(client, &api_key, &cache, ttl),
+                &api_key,
+            )
+            .await
+            .map(Into::into)
+        }
+        VendorId::Venice => {
+            let (api_key, cache) = api_key_and_cache(config, vendor, tab.account.as_deref())?;
+            fetch_api_keyed(
+                crate::venice::fetch_snapshot(client, &api_key, &cache, ttl),
+                &api_key,
+            )
+            .await
+            .map(Into::into)
+        }
+        VendorId::OpenKodo => {
+            let (api_key, cache) = api_key_and_cache(config, vendor, tab.account.as_deref())?;
+            fetch_api_keyed(
+                crate::openkodo::fetch_snapshot(client, &api_key, &cache, ttl),
                 &api_key,
             )
             .await
@@ -2422,7 +2484,7 @@ mod tests {
         let c = Cache::at(td.path().join("custom").join("mytool"));
         let error_path = c.last_error_path();
         let spec = custom_fetch_spec(format!("{}/v1/usage", server.url()));
-        let err = fetch_custom_outcome(&client, &spec, key, c)
+        let err = fetch_custom_outcome(&client, &spec, &Default::default(), key, c)
             .await
             .unwrap_err();
         let rendered = err.user_message();
@@ -2432,8 +2494,10 @@ mod tests {
         assert!(!persisted.contains(key), "{persisted}");
         assert!(persisted.contains("[key]"), "{persisted}");
 
-        let mut ok_server = mockito::Server::new_async().await;
-        ok_server
+        // The same endpoint answers once, then starts failing: the cached
+        // projection belongs to these settings, so it is the stale fallback.
+        let mut flaky_server = mockito::Server::new_async().await;
+        let ok = flaky_server
             .mock("GET", "/v1/usage")
             .with_status(200)
             .with_body(r#"{"plan":"Pro","requests":{"used":1,"limit":10}}"#)
@@ -2441,29 +2505,25 @@ mod tests {
             .await;
         let td2 = tempfile::TempDir::new().unwrap();
         let dir = td2.path().join("custom").join("mytool");
-        let ok_spec = CustomProviderConfig {
+        let fail_spec = CustomProviderConfig {
             cache_ttl_secs: 0,
-            ..custom_fetch_spec(format!("{}/v1/usage", ok_server.url()))
+            ..custom_fetch_spec(format!("{}/v1/usage", flaky_server.url()))
         };
         let c = Cache::at(dir.clone());
-        let warm = fetch_custom_outcome(&client, &ok_spec, key, c)
+        let warm = fetch_custom_outcome(&client, &fail_spec, &Default::default(), key, c)
             .await
             .unwrap();
         assert!(!warm.stale);
 
-        let mut fail_server = mockito::Server::new_async().await;
-        fail_server
+        ok.remove_async().await;
+        flaky_server
             .mock("GET", "/v1/usage")
             .with_status(500)
             .with_body(format!("bad prefix {prefix}"))
             .create_async()
             .await;
-        let fail_spec = CustomProviderConfig {
-            cache_ttl_secs: 0,
-            ..custom_fetch_spec(format!("{}/v1/usage", fail_server.url()))
-        };
         let c = Cache::at(dir.clone());
-        let stale = fetch_custom_outcome(&client, &fail_spec, key, c)
+        let stale = fetch_custom_outcome(&client, &fail_spec, &Default::default(), key, c)
             .await
             .unwrap();
         let (_, warm_msg) = stale.last_error.expect("500 must record last_error");
@@ -2474,7 +2534,7 @@ mod tests {
         let td3 = tempfile::TempDir::new().unwrap();
         let c = Cache::at(td3.path().join("custom").join("mytool"));
         let cold_error_path = c.last_error_path();
-        let cold_err = fetch_custom_outcome(&client, &fail_spec, key, c)
+        let cold_err = fetch_custom_outcome(&client, &fail_spec, &Default::default(), key, c)
             .await
             .unwrap_err();
         let cold_rendered = cold_err.user_message();
@@ -2501,7 +2561,7 @@ mod tests {
         let c = Cache::at(td.path().join("custom").join("mytool"));
         let payload_path = c.payload_path();
         let spec = custom_fetch_spec(format!("{}/v1/usage", server.url()));
-        fetch_custom_outcome(&Client::new(), &spec, key, c)
+        fetch_custom_outcome(&Client::new(), &spec, &Default::default(), key, c)
             .await
             .unwrap();
         let persisted = std::fs::read_to_string(&payload_path).unwrap();

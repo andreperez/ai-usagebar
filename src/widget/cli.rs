@@ -457,6 +457,9 @@ pub enum Vendor {
     ExperientialLabs,
     #[value(name = "martllm")]
     MartLlm,
+    Venice,
+    #[value(name = "openkodo")]
+    OpenKodo,
     Fireworks,
     Devin,
     MuseCode,
@@ -500,6 +503,8 @@ impl Vendor {
             Vendor::Lyceum => crate::vendor::VendorId::Lyceum,
             Vendor::ExperientialLabs => crate::vendor::VendorId::ExperientialLabs,
             Vendor::MartLlm => crate::vendor::VendorId::MartLlm,
+            Vendor::Venice => crate::vendor::VendorId::Venice,
+            Vendor::OpenKodo => crate::vendor::VendorId::OpenKodo,
             Vendor::Fireworks => crate::vendor::VendorId::Fireworks,
             Vendor::Devin => crate::vendor::VendorId::Devin,
             Vendor::MuseCode => crate::vendor::VendorId::MuseCode,
@@ -608,6 +613,8 @@ fn id_to_vendor(id: crate::vendor::VendorId) -> Vendor {
         crate::vendor::VendorId::Lyceum => Vendor::Lyceum,
         crate::vendor::VendorId::ExperientialLabs => Vendor::ExperientialLabs,
         crate::vendor::VendorId::MartLlm => Vendor::MartLlm,
+        crate::vendor::VendorId::Venice => Vendor::Venice,
+        crate::vendor::VendorId::OpenKodo => Vendor::OpenKodo,
         crate::vendor::VendorId::Fireworks => Vendor::Fireworks,
         crate::vendor::VendorId::Devin => Vendor::Devin,
         crate::vendor::VendorId::MuseCode => Vendor::MuseCode,
