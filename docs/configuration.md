@@ -40,12 +40,12 @@ you make while the check is running.
 # Which vendor the widget shows when --vendor is omitted, AND which tab
 # is selected when the TUI opens. Defaults to anthropic when not set.
 # Only a vendor that is enabled can be primary.
-# primary = "anthropic"   # any vendor slug, e.g. anthropic | openai | copilot | ollama | cline
-#                         # | zai | openrouter | deepseek | deepinfra | kimi | kilo | novita
-#                         # | moonshot | grok | supergrok | grokbot | antigravity | cursor
-#                         # | minimax | kiro | nous | opencode-go | commandcode
-#                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin | cline | muse-code | droid
-#                         # | synthetic | mistral | venice | openkodo
+# primary = "anthropic"   # any vendor slug, e.g. anthropic | anthropic_api | openai | copilot
+#                         # | ollama | zai | openrouter | deepseek | deepinfra | kimi | kilo | novita
+#                         # | synthetic | deeprelay | mistral | moonshot | grok | supergrok | grokbot
+#                         # | antigravity | cursor | minimax | kiro | nous | opencode-go | commandcode
+#                         # | orcarouter | modelstudio | lyceum | martllm | explabs | fireworks | devin
+#                         # | cline | muse-code | droid | venice | bf16 | openkodo
 # Which vendors the Overview lists, in this order. The TUI tab bar leads with
 # the same list; enabled vendors left off it follow in the canonical order.
 # Omit for every enabled vendor. A repeated slug keeps its first occurrence;
@@ -87,7 +87,8 @@ enabled = false           # opt in, then press c in ai-usagebar-tui
 
 # Quota-threshold desktop notifications. On by default at 97%: a window that
 # crosses the threshold raises one notification per crossing (Linux uses
-# notify-send; macOS uses Notification Center; Windows delivery follows). A window re-arms only when
+# notify-send; macOS uses Notification Center; Windows shows
+# a toast). A window re-arms only when
 # usage drops 7 points below the threshold (0% for thresholds of 7 or less)
 # or its reset moves later, and
 # banked reset credits (Codex, SuperGrok) notify 48h before they expire.
@@ -216,6 +217,11 @@ enabled = true              # disabled by default; use an inference key
 api_key_env = "VENICE_API_KEY"
 # api_key = "..."           # inline fallback; chmod 600 the file if used
 
+[bf16]
+enabled = true              # disabled by default; enable after setting a key
+api_key_env = "BF16_API_KEY"
+# api_key = "..."           # inline fallback; chmod 600 the file if used
+
 [openkodo]
 enabled = true              # disabled by default; enable after setting a key
 api_key_env = "OPENKODO_API_KEY"
@@ -285,10 +291,12 @@ enabled = true             # disabled by default; enable once you've run `grok l
 # does not report the SuperGrok weekly pool. See docs/grok.md.
 # No API key of its own: billing uses the `key` already in auth.json
 # (read-only, sent in an Authorization header, never copied or rewritten).
-# Billing is the CLI's HTTPS endpoint, or its ACP process as fallback;
-# remaining resets are a separate grok.com RPC that can fail on its own.
-# Defaults to $GROK_HOME/bin/grok or ~/.grok/bin/grok. Override only when the
-# trusted official binary was installed elsewhere.
+# Billing is the CLI's HTTPS endpoint, or `grok usage --json` and then its ACP
+# process as fallbacks; remaining resets are a separate grok.com RPC that can
+# fail on its own.
+# Defaults to $GROK_HOME/bin/grok or ~/.grok/bin/grok (or ~/.local/bin/grok
+# when symlinked into $GROK_HOME on a 2.x unified install). Override only when
+# the trusted official binary was installed elsewhere.
 # grok_binary = "/opt/grok/bin/grok"
 # Cache-scope fingerprint inputs. config.toml is read as opaque bytes only;
 # auth.json is also read for its billing `key`. Neither is copied or written.
@@ -297,13 +305,16 @@ enabled = true             # disabled by default; enable once you've run `grok l
 
 [grokbot]
 enabled = false            # disabled by default; enable after signing in to the app
-# Grok Bot desktop app's weekly included-usage pool (Linux and macOS).
-# Distinct from `[grok]` (Management API prepaid dollars) and `[supergrok]`
-# (Grok Build subscription). No API key: the credential is the app's own
-# session in sand-secrets.json, read-only. Default:
-# ~/.config/Grok Bot/sand-secrets.json (Linux) or
-# ~/Library/Application Support/Grok Bot/sand-secrets.json (macOS).
-# Refreshed tokens persist only in ai-usagebar's cache, never back to the app's file.
+# Grok Bot desktop app's weekly included usage. The Management API balance
+# and Grok Build subscription have separate providers, `[grok]` and `[supergrok]`.
+# The desktop app supplies the sign-in. No API key is needed.
+# ai-usagebar reads the session from the platform's default path
+# ~/.config/Grok Bot/sand-secrets.json (Linux)
+# ~/Library/Application Support/Grok Bot/sand-secrets.json (macOS)
+# %APPDATA%\Grok Bot\sand-secrets.json (Windows)
+# On Windows, the app's Local State file must be beside sand-secrets.json,
+# even with a secrets_path override. Both files stay read-only.
+# Refreshed tokens persist only in ai-usagebar's cache.
 # secrets_path = "~/Library/Application Support/Grok Bot/sand-secrets.json"
 
 [antigravity]
@@ -522,14 +533,22 @@ default at 97%: after a **fresh** fetch (never a cached or failed one), any
 window at or above the threshold raises one notification — normal urgency
 between the threshold and 99%, critical at 100% (exhausted). Linux delivers
 via `notify-send` (`-a ai-usagebar -c quota`); macOS delivers through
-Notification Center. A critical (100%) toast also asks for a 30-second
+Notification Center; Windows shows a native toast. On Linux, a critical (100%)
+toast also asks for a 30-second
 timeout, so it can expire where the daemon honours one: Omarchy's notification
 plugin keeps critical toasts until they are dismissed and ignores the sender's
 timeout, and
 [omacom/omarchy#12964](https://github.com/omacom/omarchy/pull/12964) is what
 makes it honour a requested one, capped at 30s. The macOS popover also exposes
 the enable switch and
-threshold in Preferences. Windows delivery is planned for a later release.
+threshold in Preferences.
+
+On Windows the toast comes from **AI Usage**, whether the tray, the TUI or
+`usage` fetched the reading, and a critical one stays on screen longer.
+Windows only shows toasts from an app it can name, so the first alert
+registers that name for the current user, under
+`HKCU\Software\Classes\AppUserModelId\AkitaOnRails.AiUsagebar`. If no alert
+appears, check **Settings → System → Notifications** and Do Not Disturb.
 
 One crossing is one notification. A key re-arms only when usage drops 7
 percentage points below the threshold (97 → below 90; for thresholds of 7 or

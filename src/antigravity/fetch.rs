@@ -233,6 +233,43 @@ pub(crate) async fn fetch_snapshot_with_policy(
     .await
 }
 
+/// Single-account status-line fallback for single-slot surfaces (Waybar widget
+/// and TUI) when `fetch_snapshot_with_policy` fails with a non-transient,
+/// non-auth-rejection error and did not detect a mid-poll sign-in switch.
+pub(crate) fn statusline_fallback_outcome(
+    err: &AppError,
+    accounts: &[super::statusline::AccountSession],
+    ui: &crate::config::UiConfig,
+    now: DateTime<Utc>,
+) -> Option<FetchOutcome> {
+    if err.is_transient()
+        || matches!(
+            err,
+            AppError::Http {
+                status: 401 | 403,
+                ..
+            }
+        )
+        || matches!(err, AppError::Credentials(msg) if msg == ACCOUNT_CHANGED_DURING_QUOTA)
+        || ui.is_account_hidden("antigravity")
+    {
+        return None;
+    }
+    let mut visible = accounts
+        .iter()
+        .filter(|account| !ui.is_account_hidden(&format!("antigravity@{}", account.id_suffix)));
+    let account = visible.next()?;
+    if visible.next().is_some() {
+        return None;
+    }
+    let age = now.signed_duration_since(account.updated_at);
+    Some(crate::outcome::Outcome::recorded(
+        account.snapshot.clone(),
+        age > super::statusline::STALE_AFTER,
+        age.to_std().ok(),
+    ))
+}
+
 /// Refresh one status-line account. Local RPC identifies itself; the `agy`
 /// fallback must match the CLI's saved ID-token email before and after the
 /// reading. Its credential fingerprint continues to scope the shared cache.
@@ -1182,7 +1219,7 @@ async fn post_rpc(
     // Cap error bodies too. A local endpoint is still untrusted, and reading a
     // non-2xx response with `text()` would bypass the invariant enforced for
     // successful JSON responses.
-    let bytes = crate::vendor::read_body_capped(resp, crate::vendor::MAX_BODY_BYTES).await?;
+    let bytes = crate::vendor::read_body_preserving_status(resp).await?;
     if !status.is_success() {
         let body = String::from_utf8_lossy(&bytes).into_owned();
         return Err(AppError::Http {
@@ -3723,7 +3760,12 @@ mod tests {
         let err = post_rpc(&reqwest::Client::new(), &server.url(), None, STATUS_RPC)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("exceeds"), "{err}");
+        match &err {
+            AppError::Http { status: 500, body } => {
+                assert!(!body.contains('x'), "oversized body buffered: {body}");
+            }
+            other => panic!("expected bounded HTTP 500 error, got {other:?}"),
+        }
     }
 
     #[test]

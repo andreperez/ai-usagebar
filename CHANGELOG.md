@@ -21,6 +21,123 @@
   stylesheet keeps the header, tabs, pill, icon-button and body rules the
   desktop widget and the expanded details still use.
 
+## [1.63.0] — 2026-12-25
+
+### Added
+
+- **Quota notifications on Windows.** `[notifications]` was on by default there,
+  but nothing was ever shown. A window crossing the threshold, or a banked reset
+  credit about to expire, now raises a native toast from the tray, the TUI and
+  `usage`, with the same threshold and re-arming as Linux and macOS (#814).
+
+### Fixed
+
+- **Windows: the tray popover is no longer blank when WebView2 rejects a hidden parent window.**
+  On Windows 11 builds where WebView2 fails `attach_ipc_handler` (`0x80070578`)
+  against an unmapped parent `HWND`, startup now initializes WebView2 while the
+  popover window is DWM-cloaked and shown without activation (`SW_SHOWNOACTIVATE`,
+  `with_focused(false)`), logs any startup failure instead of dropping it,
+  retries once on first open if startup still failed, and refuses to open an
+  empty border window when no WebView is available across all tray hosts (#819).
+
+- **Omarchy: active provider selection no longer rewrites `shell.json`.**
+  Switching providers or clicking chips in the Omarchy widget now persists the
+  remembered selection in `~/.cache/ai-usagebar/omarchy-state.json` (under
+  `$XDG_CACHE_HOME` when set) instead of `~/.config/omarchy/shell.json`.
+  Existing installs still fall back to any `lastSelectedEntryId` already in
+  `shell.json` until a selection or widget setting is saved (#818).
+
+- **Antigravity widget and TUI fallback to a single live `agy` status-line snapshot.**
+  When the local loopback RPC and `agy` quota fallback fail without an HTTP
+  `401`/`403` auth rejection (for example, when `agy` requires an unpublished
+  CSRF token and `[antigravity] oauth_fallback` is disabled), the widget
+  (`ai-usagebar --vendor antigravity`) and `ai-usagebar-tui` now fall back to a
+  single visible active status-line session from
+  `antigravity::statusline::active_accounts()`, marking it stale past
+  `STALE_AFTER`. Ambiguous multi-account sessions and auth rejections keep their
+  existing behavior.
+
+- **macOS: the menu bar icon no longer goes missing after a login.** With
+  Launch at Login on, the tray's own updater started the new version outside
+  its launchd job. After a WindowServer crash that copy kept running without an
+  icon and kept the single-instance lock, so the tray launchd started at the
+  next login quit at once, until the old process was killed by hand. The
+  updater now has launchd restart the job.
+
+- An Anthropic token refresh no longer deletes the fields the CLI keeps inside
+  `claudeAiOauth` beyond the ones ai-usagebar reads, such as
+  `refreshTokenExpiresAt`, from the credentials file or the macOS Keychain item
+  (#810).
+
+- `ai-usagebar vendors --json` and the tray provider catalog now resolve the
+  Grok Build 2.x `~/.local/bin/grok` symlink fallback when checking whether
+  SuperGrok is configured.
+
+- The Linux Mint tray no longer gives up on `usage --json` after 15 seconds,
+  which failed the refresh with several providers or one slow one. It now waits
+  60 seconds, like the GNOME extension (#812).
+
+- `ai-usagebar detect` and tray startup detection now recognize Grok Build 2.x
+  unified-only sign-ins (`cursor::session`) when a trusted `grok` binary is
+  present, including `~/.local/bin/grok` linked into `$GROK_HOME` or `~/.grok`.
+
+## [1.62.0] — 2026-12-20
+
+### Added
+
+- **Codex individual spending limits (`{oai_spend_pct}`, `{oai_spend_reset}`).**
+  Show Codex individual spending limits and reset times on Business accounts
+  across the widget, TUI, macOS menu bar, GNOME top bar, and `usage --json`
+  report even when OpenAI omits five-hour and weekly usage windows.
+
+- **BF16 (`bf16`) provider.** Opt-in API-key provider reading available and
+  reserved USD balance, active tier, and live request concurrency from
+  `GET https://api.bf16.ai/v1/me` via `BF16_API_KEY`, `[bf16] api_key`, or
+  macOS Keychain (`[keychain] bf16`).
+
+### Fixed
+
+- Saving settings when no built-in provider is enabled no longer selects or
+  enables GitHub Copilot unless Copilot was explicitly chosen as primary
+  (#796).
+
+- **SuperGrok with Grok Build 2.x.** The 2.x CLI signs in through a unified
+  session the billing endpoint does not accept, and stops renewing the xAI
+  login it may have left behind, so the entry said the login had expired and
+  `grok login` did not clear it. SuperGrok now falls back to the CLI's own
+  `grok usage --json` for the included pool, its reset and the plan name,
+  before the ACP extension, and resolves `~/.local/bin/grok` automatically
+  when it links into `$GROK_HOME` (#735).
+
+- SuperGrok now returns a direct billing HTTP 429 to the rate-limit cache
+  policy before trying the Grok Build CLI fallback, so the five-minute
+  cooldown is armed instead of triggering a second billing request.
+
+- HTTP 429 and auth error statuses are now preserved across providers even when
+  an upstream error body exceeds the read limit or fails mid-read, keeping the
+  five-minute rate-limit cooldown armed.
+
+- `account add` now rejects a Claude account name already used as
+  `[anthropic] default_label` before creating its directory or saving a
+  configuration that could no longer be loaded.
+
+- Codex now keeps fresh usage and the available reset count when the separate
+  request for credit expiration dates times out.
+
+- The Grok Bot setup instructions now cover Windows, supported since
+  v1.25.0 (#234), including where the desktop app's session is read.
+
+- Quota alerts re-arm when a new window starts just below the threshold,
+  even if the reading that crosses it omits the reset time.
+
+- MCP `get_usage` and in-process refreshes now include `elapsed_percent` and
+  `projected_percent` for the same active quota windows as `usage --json`.
+
+- Experiential Labs' missing-key error now points to `[explabs]` in
+  `config.toml` instead of the nonexistent `[experiential labs]` section.
+  Other providers resolved through the shared default-account path also take
+  their section name directly from their config table (#793).
+
 ## [1.61.0] — 2026-12-19
 
 ### Added
@@ -6316,7 +6433,9 @@ vendors. Highlights:
 - Live API smoke test suite (`make smoke`) that exercises the real
   undocumented endpoints to detect schema drift before users do.
 
-[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...HEAD
+[Unreleased]: https://github.com/akitaonrails/ai-usagebar/compare/v1.63.0...HEAD
+[1.63.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.62.0...v1.63.0
+[1.62.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.61.0...v1.62.0
 [1.61.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.60.0...v1.61.0
 [1.60.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.59.0...v1.60.0
 [1.59.0]: https://github.com/akitaonrails/ai-usagebar/compare/v1.58.0...v1.59.0
