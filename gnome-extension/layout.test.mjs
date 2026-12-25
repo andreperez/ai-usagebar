@@ -126,8 +126,10 @@ test('initial provider menu uses the primary monitor without measuring a detache
         primaryMonitor: {height: 900},
         findMonitorForActor: () => assert.fail('must not measure an indicator outside the stage'),
     };
+    const theme = {scale_factor: 1};
     const View = runInNewContext(`(class { ${paint[0]} })`, {
         global: {stage: {get_key_focus: () => null}},
+        St: {ThemeContext: {get_for_stage: () => theme}},
         Main: {layoutManager},
     });
     const view = new View();
@@ -138,6 +140,10 @@ test('initial provider menu uses the primary monitor without measuring a detache
 
     view._paintReport(null);
     assert.equal(view._providers.actor.style, 'max-height: 540px;');
+    theme.scale_factor = 2;
+    view._paintReport(null);
+    assert.equal(view._providers.actor.style, 'max-height: 270px;',
+        'monitor pixels must be converted to CSS pixels on scaled displays');
     layoutManager.primaryMonitor = null;
     view._paintReport(null);
     assert.equal(view._providers.actor.style, 'max-height: 480px;');
@@ -152,6 +158,7 @@ test('report refresh preserves provider order, open submenu, focus and scroll', 
     const View = runInNewContext(`${instant[0]}\n(class { ${paint[0]} })`, {
         Config: {PACKAGE_VERSION: '51.1'},
         global: {stage: {get_key_focus: () => focus}},
+        St: {ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
         Main: {layoutManager: {primaryMonitor: {height: 900}, findMonitorForActor: () => ({height: 1000})}},
     });
     const view = new View();
@@ -256,7 +263,7 @@ const noImports = source => source.replace(/^import [\s\S]*?;\n/gm, '').replace(
 const runtime = {
     GObject: {Object: {find_property: () => ({})}, registerClass: value => value},
     St: {BoxLayout: Widget, Label: Widget, Button: Widget, Icon: Widget, ScrollView, Widget,
-        PolicyType: {}},
+        PolicyType: {}, ThemeContext: {get_for_stage: () => ({scale_factor: 1})}},
     Clutter: {ActorAlign: {}, Orientation: {}},
     Pango: {WrapMode: {}, EllipsizeMode: {}},
     PanelMenu: {Button: class {}},

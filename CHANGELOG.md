@@ -16,7 +16,9 @@
   provider, keeping up to two summary rows visible and full details in native
   submenus. Preserve the open provider, provider focus and scroll position during
   report refreshes, and keep Refresh now, Open TUI and Settings available below
-  the list even while loading or displaying an error.
+  the list even while loading or displaying an error. The list stays within 60%
+  of the monitor height on scaled displays too. The menu no longer shows how
+  long ago the report was checked ("Checked 5m ago").
 - **GNOME:** `install.sh` says that schema changes need a rerun, and the
   stylesheet keeps the header, tabs, pill, icon-button and body rules the
   desktop widget and the expanded details still use.

@@ -251,7 +251,10 @@ class AiUsageBarIndicator extends PanelMenu.Button {
         // The initial paint runs before the indicator is attached to the stage.
         const monitor = (this.get_stage() && Main.layoutManager.findMonitorForActor(this))
             || Main.layoutManager.primaryMonitor;
-        this._providers.actor.style = `max-height: ${Math.floor((monitor?.height || 800) * 0.6)}px;`;
+        // Monitor geometry is in physical pixels, CSS lengths in logical ones.
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const height = monitor ? monitor.height / scale : 800;
+        this._providers.actor.style = `max-height: ${Math.floor(height * 0.6)}px;`;
         if (this._panelError)
             this._message(this._providers, `Top bar: ${this._panelError}`);
         if (!report?.ok) {
